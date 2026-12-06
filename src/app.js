@@ -1,7 +1,20 @@
 import express from 'express';
 import { fileURLToPath } from 'node:url';
+import { createOutingService } from './services/outings.js';
+import { outingRoutes, apiErrorHandler } from './routes/outings.js';
 
 const PUBLIC_DIR = fileURLToPath(new URL('../public/', import.meta.url));
+
+// App screens with ids in their path. Each is one static HTML file; its script
+// reads the ids from location.pathname and fetches what it needs.
+const PAGES = {
+  '/new': 'new.html',
+  '/j/:roomCode': 'join.html',
+  '/o/:publicId': 'order.html',
+  '/o/:publicId/mine': 'mine.html',
+  '/o/:publicId/host': 'host.html',
+  '/o/:publicId/host/share': 'share.html',
+};
 
 /**
  * Builds the Express app. Kept separate from server.js so tests can start
@@ -9,9 +22,18 @@ const PUBLIC_DIR = fileURLToPath(new URL('../public/', import.meta.url));
  */
 export function createApp({ db, config }) {
   const app = express();
+  const outings = createOutingService(db);
+  const routes = outingRoutes({ outings, config });
 
   app.disable('x-powered-by');
   app.set('trust proxy', config.trustProxy);
+
+  // Writes to the API must be JSON. A cross-site HTML form can't send JSON,
+  // which (with SameSite=Lax cookies) blocks cross-site request forgery.
+  app.use('/api', (req, res, next) => {
+    if (['GET', 'HEAD', 'OPTIONS'].includes(req.method) || req.is('application/json')) return next();
+    res.status(415).json({ error: 'json_only', message: 'Send a JSON body.' });
+  });
   app.use(express.json({ limit: '100kb' }));
 
   // Health check: used by tests now, and by an uptime monitor in M7.
@@ -26,12 +48,24 @@ export function createApp({ db, config }) {
     }
   });
 
-  // API routes are added here from Milestone 2 on.
+  // API responses describe one person's view; never cache them.
+  app.use('/api', (req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    next();
+  });
+  app.use('/api', routes.api);
+  app.use(routes.links);
 
   // Any unknown /api path gets a JSON 404, never an HTML page.
   app.use('/api', (req, res) => {
     res.status(404).json({ error: 'not_found' });
   });
+
+  for (const [path, file] of Object.entries(PAGES)) {
+    app.get(path, (req, res) => {
+      res.set('Cache-Control', 'no-cache').sendFile(file, { root: PUBLIC_DIR });
+    });
+  }
 
   app.use(
     express.static(PUBLIC_DIR, {
@@ -43,6 +77,8 @@ export function createApp({ db, config }) {
   app.use((req, res) => {
     res.status(404).type('text/plain').send('Not found');
   });
+
+  app.use(apiErrorHandler);
 
   // eslint-disable-next-line no-unused-vars
   app.use((err, req, res, next) => {

@@ -10,6 +10,7 @@ The plan, decisions and project log live in the GroupSoosh MVP Plan & Project Ha
 
 - Milestone 0 (skeleton): server, database with the full initial schema, health check, tests.
 - Milestone 1 (online): Proxmox container setup, systemd services, Cloudflare Quick Tunnel, deploy script. See [deploy/DEPLOY.md](deploy/DEPLOY.md).
+- Milestone 2 (outings and joining): create an outing, room code, host link, Join screen, identity cookies, rejoin links, Share screen with QR.
 
 ## Requirements
 
@@ -23,11 +24,11 @@ git clone <your repo URL> groupsoosh
 cd groupsoosh
 npm install
 cp .env.example .env     # optional; the defaults work
-npm test                 # should report 19 passing tests
+npm test                 # should report 41 passing tests
 npm run dev              # restarts on file changes
 ```
 
-Open http://127.0.0.1:3000. The page should say **Server OK · database schema v1**.
+Open http://127.0.0.1:3000 and create an outing. To try joining, open the invite link in a private window (each window is one "phone").
 
 The database is created at `./data/groupsoosh.db` on first start. Delete the `data/` folder to start fresh.
 
@@ -43,19 +44,32 @@ deploy/              Server setup and updates (see deploy/DEPLOY.md)
 migrations/          Numbered SQL files, applied in order at startup
   001_init.sql       Full MVP schema
 public/              Static files served as-is (no build step)
-  index.html
+  index.html         Home: join by room code, create, "My outings"
+  new.html           Create outing
+  join.html          Join (/j/:roomCode)
+  order.html         Order (/o/:id); the menu arrives in M3
+  mine.html          My order (/o/:id/mine): rejoin or host link
+  host.html          Host dashboard (/o/:id/host)
+  share.html         Share (/o/:id/host/share): room code, invite link, QR
   css/app.css
-  js/home.js
+  js/lib.js          DOM helper (textContent only), API client, "My outings" storage
+  js/*.js            One script per page
 src/
   server.js          Entry point: config, database, HTTP server, clean shutdown
-  app.js             Express app (routes, static files, error handling)
+  app.js             Express app (pages, routes, static files, error handling)
   config.js          Environment variables with defaults
+  validate.js        Input validation for every field the API accepts
+  tokens.js          Room codes, secret tokens and their SHA-256 hashes
+  cookies.js         Identity cookies (one participant and one host cookie per outing)
+  services/outings.js  Create, join, rejoin, participants (business rules, transactions)
+  routes/outings.js    API routes, host and rejoin links, cookie-to-identity middleware
   db/index.js        Opens SQLite with WAL and foreign keys, runs migrations
   db/migrate.js      Migration runner (tracks PRAGMA user_version)
 test/
-  helpers/           Test-only helpers: in-memory database, test server, seed data
+  helpers/           Test-only helpers: in-memory database, test server, cookie-jar client
   health.test.js     HTTP checks: health, home page, 404s, bad JSON
   schema.test.js     Proves the database enforces the integrity rules
+  outings.test.js    M2: creating, joining, rejoin and host links, host-only access
 ```
 
 ## Database migrations
@@ -74,4 +88,5 @@ test/
 | `DB_PATH` | `./data/groupsoosh.db` | SQLite file location |
 | `BASE_URL` | unset | Public address for invite links and QR codes. Leave unset on a Quick Tunnel |
 | `TRUST_PROXY` | `loopback` | Which proxy hops to trust for client IPs |
-| `NODE_ENV` | `development` | `production` turns on static-file caching |
+| `NODE_ENV` | `development` | `production` turns on static-file caching and `Secure` cookies |
+| `COOKIE_SECURE` | `true` in production, else `false` | Force the `Secure` flag on identity cookies on or off |

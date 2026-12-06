@@ -16,12 +16,25 @@ export function loadConfig(env = process.env) {
     baseUrl = url.origin;
   }
 
+  const nodeEnv = env.NODE_ENV ?? 'development';
+
+  // Identity cookies are Secure in production (the tunnel serves HTTPS).
+  // Plain-HTTP local development turns it off; COOKIE_SECURE overrides either way.
+  let cookieSecure = nodeEnv === 'production';
+  if (env.COOKIE_SECURE !== undefined) {
+    if (!['true', 'false'].includes(env.COOKIE_SECURE)) {
+      throw new Error(`Invalid COOKIE_SECURE: ${env.COOKIE_SECURE} (use true or false)`);
+    }
+    cookieSecure = env.COOKIE_SECURE === 'true';
+  }
+
   return {
     port,
     host: env.HOST ?? '127.0.0.1',
     dbPath: env.DB_PATH ? path.resolve(env.DB_PATH) : path.resolve('data/groupsoosh.db'),
     baseUrl,
     trustProxy: env.TRUST_PROXY ?? 'loopback',
-    nodeEnv: env.NODE_ENV ?? 'development',
+    nodeEnv,
+    cookieSecure,
   };
 }

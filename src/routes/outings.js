@@ -1,0 +1,256 @@
+/**
+ * M2 routes: create outing, join, rejoin and host links, host-only endpoints.
+ *
+ * Identity always comes from the cookies, resolved by middleware before the
+ * route runs. Routes never trust a participant or host id sent by the browser.
+ */
+
+import express from 'express';
+import QRCode from 'qrcode';
+import {
+  cleanOutingName,
+  cleanRestaurantName,
+  cleanDisplayName,
+  cleanId,
+  ValidationError,
+} from '../validate.js';
+import {
+  normaliseRoomCode,
+  isRoomCode,
+  isToken,
+  isPublicId,
+  hashToken,
+  hostParticipantToken,
+} from '../tokens.js';
+import { parseCookies, participantCookie, hostCookie, setIdentityCookie } from '../cookies.js';
+import { ServiceError } from '../services/outings.js';
+
+/** Where links and QR codes should point: BASE_URL if set, else the address this request came in on. */
+function publicOrigin(req, config) {
+  return config.baseUrl ?? `${req.protocol}://${req.get('host')}`;
+}
+
+/** Works out who is calling for this outing, from that outing's cookies. */
+function identify(req, outing, outings) {
+  const cookies = parseCookies(req.headers.cookie);
+  const out = { participant: null, participantToken: null, isHost: false, hostToken: null };
+
+  const hToken = cookies[hostCookie(outing.public_id)];
+  if (isToken(hToken) && hashToken(hToken) === outing.host_token_hash) {
+    out.isHost = true;
+    out.hostToken = hToken;
+  }
+
+  let pToken = cookies[participantCookie(outing.public_id)];
+  // A host whose participant cookie went missing is still the host's participant.
+  if (!isToken(pToken) && out.isHost) pToken = hostParticipantToken(out.hostToken);
+  if (isToken(pToken)) {
+    const p = outings.findParticipantByToken(pToken);
+    if (p && p.outing_id === outing.id) {
+      out.participant = p;
+      out.participantToken = pToken;
+    }
+  }
+  return out;
+}
+
+const outingSummary = (o) => ({
+  publicId: o.public_id,
+  name: o.name,
+  restaurantName: o.restaurant_name,
+  roomCode: o.room_code,
+  status: o.status,
+  version: o.version,
+});
+
+export function outingRoutes({ outings, config }) {
+  const api = express.Router();
+  const links = express.Router();
+  const cookieOpts = { secure: config.cookieSecure };
+
+  // --- Middleware -----------------------------------------------------------
+
+  // Loads :publicId into req.outing and the caller's identity into req.who.
+  api.param('publicId', (req, res, next, publicId) => {
+    const outing = isPublicId(publicId) ? outings.findOuting(publicId) : null;
+    if (!outing) return res.status(404).json({ error: 'not_found', message: 'Outing not found.' });
+    req.outing = outing;
+    req.who = identify(req, outing, outings);
+    next();
+  });
+
+  const requireMember = (req, res, next) => {
+    if (req.who.participant || req.who.isHost) return next();
+    res.status(401).json({ error: 'not_joined', message: 'Join this outing first.' });
+  };
+
+  const requireHost = (req, res, next) => {
+    if (req.who.isHost) return next();
+    if (req.who.participant) {
+      return res.status(403).json({ error: 'host_only', message: 'Only the host can do that.' });
+    }
+    res.status(401).json({ error: 'not_joined', message: 'Open your host link to manage this outing.' });
+  };
+
+  // --- Create ---------------------------------------------------------------
+
+  api.get('/restaurants', (req, res) => {
+    res.json({ restaurants: outings.listRestaurants() });
+  });
+
+  api.post('/outings', (req, res) => {
+    const body = req.body ?? {};
+    const name = cleanOutingName(body.name);
+    const hostName = cleanDisplayName(body.hostName);
+    let restaurantId = null;
+    let restaurantName = null;
+    if (body.restaurantId != null) {
+      restaurantId = cleanId(body.restaurantId, { field: 'restaurantId', label: 'Restaurant' });
+    } else {
+      restaurantName = cleanRestaurantName(body.restaurantName);
+    }
+
+    const created = outings.createOuting({ name, restaurantId, restaurantName, hostName });
+    setIdentityCookie(res, hostCookie(created.publicId), created.hostToken, cookieOpts);
+    setIdentityCookie(res, participantCookie(created.publicId), created.participantToken, cookieOpts);
+
+    const origin = publicOrigin(req, config);
+    res.status(201).json({
+      publicId: created.publicId,
+      roomCode: created.roomCode,
+      name: created.name,
+      restaurantName: created.restaurantName,
+      // Shown once, so the host can bookmark it. Only its hash is stored.
+      hostUrl: `${origin}/h/${created.hostToken}`,
+    });
+  });
+
+  // --- Join -----------------------------------------------------------------
+
+  function joinableOuting(req, res) {
+    const code = normaliseRoomCode(req.params.roomCode);
+    const outing = isRoomCode(code) ? outings.findJoinableOuting(code) : null;
+    if (!outing) {
+      res.status(404).json({ error: 'not_found', message: 'No open outing has that room code.' });
+      return null;
+    }
+    return outing;
+  }
+
+  api.get('/join/:roomCode', (req, res) => {
+    const outing = joinableOuting(req, res);
+    if (!outing) return;
+    const who = identify(req, outing, outings);
+    res.json({
+      outing: { publicId: outing.public_id, name: outing.name, restaurantName: outing.restaurant_name },
+      // Same phone coming back: the page skips the name form (requirement R4).
+      alreadyJoined: Boolean(who.participant),
+    });
+  });
+
+  api.post('/join/:roomCode', (req, res) => {
+    const outing = joinableOuting(req, res);
+    if (!outing) return;
+    const who = identify(req, outing, outings);
+    if (who.participant) {
+      return res.json({ publicId: outing.public_id, displayName: who.participant.display_name, alreadyJoined: true });
+    }
+    const displayName = cleanDisplayName(req.body?.displayName);
+    const { token } = outings.join(outing, displayName);
+    setIdentityCookie(res, participantCookie(outing.public_id), token, cookieOpts);
+    res.status(201).json({ publicId: outing.public_id, displayName, alreadyJoined: false });
+  });
+
+  // --- Member endpoints -----------------------------------------------------
+
+  api.get('/outings/:publicId', requireMember, (req, res) => {
+    const { participant, participantToken, isHost, hostToken } = req.who;
+    const origin = publicOrigin(req, config);
+    res.json({
+      outing: outingSummary(req.outing),
+      me: {
+        displayName: participant?.display_name ?? null,
+        isHost,
+        rejoinUrl: participantToken && !isHost ? `${origin}/r/${participantToken}` : null,
+        hostUrl: isHost ? `${origin}/h/${hostToken}` : null,
+      },
+    });
+  });
+
+  // --- Host-only endpoints (every one goes through requireHost) --------------
+
+  const host = express.Router({ mergeParams: true });
+  api.use('/outings/:publicId/host', requireHost, host);
+
+  host.get('/', (req, res) => {
+    res.json({
+      outing: outingSummary(req.outing),
+      participants: outings.listParticipants(req.outing),
+    });
+  });
+
+  host.get('/share', (req, res) => {
+    const origin = publicOrigin(req, config);
+    res.json({
+      roomCode: req.outing.room_code,
+      inviteUrl: `${origin}/j/${req.outing.room_code}`,
+      hostUrl: `${origin}/h/${req.who.hostToken}`,
+    });
+  });
+
+  host.get('/qr.svg', async (req, res) => {
+    const inviteUrl = `${publicOrigin(req, config)}/j/${req.outing.room_code}`;
+    const svg = await QRCode.toString(inviteUrl, { type: 'svg', margin: 2, errorCorrectionLevel: 'M' });
+    res.type('image/svg+xml').set('Cache-Control', 'no-store').send(svg);
+  });
+
+  host.post('/participants/:participantId/rejoin-link', (req, res) => {
+    const participantId = Number(req.params.participantId);
+    if (!Number.isSafeInteger(participantId) || participantId < 1) {
+      return res.status(404).json({ error: 'not_found', message: 'That person is not in this outing.' });
+    }
+    const { token, displayName } = outings.newRejoinToken(req.outing, participantId);
+    res.json({ displayName, rejoinUrl: `${publicOrigin(req, config)}/r/${token}` });
+  });
+
+  // --- Link redirects ---------------------------------------------------------
+
+  const linkNotValid = (res, what) =>
+    res
+      .status(404)
+      .type('text/plain')
+      .send(`This ${what} isn't valid any more. Ask the host for a new one, or join again with the room code.`);
+
+  // Host link: sets the host cookie (and the host's own participant cookie), then opens the dashboard.
+  links.get('/h/:token', (req, res) => {
+    const { token } = req.params;
+    const outing = isToken(token) ? outings.findOutingByHostToken(token) : null;
+    if (!outing) return linkNotValid(res, 'host link');
+    setIdentityCookie(res, hostCookie(outing.public_id), token, cookieOpts);
+    setIdentityCookie(res, participantCookie(outing.public_id), hostParticipantToken(token), cookieOpts);
+    res.set('Cache-Control', 'no-store').redirect(302, `/o/${outing.public_id}/host`);
+  });
+
+  // Rejoin link: sets the participant cookie, then opens the outing.
+  links.get('/r/:token', (req, res) => {
+    const { token } = req.params;
+    const participant = isToken(token) ? outings.findParticipantByToken(token) : null;
+    const outing = participant ? outings.findOutingById(participant.outing_id) : null;
+    if (!outing) return linkNotValid(res, 'rejoin link');
+    setIdentityCookie(res, participantCookie(outing.public_id), token, cookieOpts);
+    res.set('Cache-Control', 'no-store').redirect(302, `/o/${outing.public_id}`);
+  });
+
+  return { api, links };
+}
+
+/** Turns validation and service errors into JSON responses; anything else falls through. */
+export function apiErrorHandler(err, req, res, next) {
+  if (err instanceof ValidationError) {
+    return res.status(400).json({ error: 'invalid', field: err.field, message: err.message });
+  }
+  if (err instanceof ServiceError) {
+    return res.status(err.status).json({ error: err.code, message: err.message });
+  }
+  next(err);
+}
