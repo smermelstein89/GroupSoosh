@@ -11,6 +11,8 @@
 import express from 'express';
 import { fileURLToPath } from 'node:url';
 import { TUNNEL_ACTIONS } from '../tunnel.js';
+import { parseMenuOrThrow } from './menus.js';
+import { ValidationError } from '../validate.js';
 
 const PUBLIC_DIR = fileURLToPath(new URL('../../public/', import.meta.url));
 
@@ -20,7 +22,7 @@ function peerAddress(req) {
   return addr.startsWith('::ffff:') ? addr.slice(7) : addr;
 }
 
-export function adminRoutes({ config, tunnel }) {
+export function adminRoutes({ config, tunnel, menus }) {
   const allowed = new Set(config.adminPeers);
 
   const onlyAdminPeers = (req, res, next) => {
@@ -60,6 +62,42 @@ export function adminRoutes({ config, tunnel }) {
     }
     console.log(`Tunnel ${action} requested from the admin page`);
     res.status(202).json({ ok: true, action });
+  });
+
+  // --- Saved restaurants and menus (M3) ------------------------------------------
+  // Replacing or deleting a saved menu never changes an existing outing's copy.
+
+  const restaurantId = (value) => {
+    const id = Number(value);
+    if (!Number.isSafeInteger(id) || id < 1) {
+      const err = new ValidationError(null, 'That restaurant no longer exists.');
+      err.status = 404;
+      throw err;
+    }
+    return id;
+  };
+
+  router.get('/api/admin/restaurants', (req, res) => {
+    res.json({ restaurants: menus.listRestaurants() });
+  });
+
+  router.get('/api/admin/restaurants/:id/menu', (req, res) => {
+    res.json(menus.restaurantMenu(restaurantId(req.params.id)));
+  });
+
+  router.put('/api/admin/restaurants/:id/menu', (req, res) => {
+    const id = restaurantId(req.params.id);
+    const parsed = parseMenuOrThrow(req.body?.menuText);
+    menus.replaceRestaurantMenu(id, parsed);
+    console.log(`Saved menu replaced for restaurant ${id}: ${parsed.itemCount} items`);
+    res.json({ ok: true, itemCount: parsed.itemCount, categoryCount: parsed.categories.length });
+  });
+
+  router.delete('/api/admin/restaurants/:id', (req, res) => {
+    const id = restaurantId(req.params.id);
+    menus.deleteRestaurant(id);
+    console.log(`Restaurant ${id} deleted from the admin page`);
+    res.json({ ok: true });
   });
 
   return router;

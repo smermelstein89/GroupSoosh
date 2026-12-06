@@ -24,6 +24,7 @@ import {
 } from '../tokens.js';
 import { parseCookies, participantCookie, hostCookie, setIdentityCookie } from '../cookies.js';
 import { ServiceError } from '../services/outings.js';
+import { registerMenuRoutes, parseMenuOrThrow } from './menus.js';
 
 /** Where links and QR codes should point: BASE_URL if set, else the address this request came in on. */
 function publicOrigin(req, config) {
@@ -63,7 +64,7 @@ const outingSummary = (o) => ({
   version: o.version,
 });
 
-export function outingRoutes({ outings, config, tunnel }) {
+export function outingRoutes({ outings, menus, config, tunnel }) {
   const api = express.Router();
   const links = express.Router();
   const cookieOpts = { secure: config.cookieSecure };
@@ -95,7 +96,7 @@ export function outingRoutes({ outings, config, tunnel }) {
   // --- Create ---------------------------------------------------------------
 
   api.get('/restaurants', (req, res) => {
-    res.json({ restaurants: outings.listRestaurants() });
+    res.json({ restaurants: menus.listRestaurants().map(({ id, name, itemCount }) => ({ id, name, itemCount })) });
   });
 
   api.post('/outings', (req, res) => {
@@ -109,8 +110,14 @@ export function outingRoutes({ outings, config, tunnel }) {
     } else {
       restaurantName = cleanRestaurantName(body.restaurantName);
     }
+    // A pasted menu for a new restaurant (M3). Checked before anything is saved.
+    const hasMenu = typeof body.menuText === 'string' && body.menuText.trim() !== '';
+    if (hasMenu && restaurantId != null) {
+      throw new ValidationError('menuText', 'This restaurant already has its menu. Edit it after creating the outing.');
+    }
+    const menu = hasMenu ? parseMenuOrThrow(body.menuText) : null;
 
-    const created = outings.createOuting({ name, restaurantId, restaurantName, hostName });
+    const created = outings.createOuting({ name, restaurantId, restaurantName, hostName, menu });
     setIdentityCookie(res, hostCookie(created.publicId), created.hostToken, cookieOpts);
     setIdentityCookie(res, participantCookie(created.publicId), created.participantToken, cookieOpts);
 
@@ -244,6 +251,8 @@ export function outingRoutes({ outings, config, tunnel }) {
     res.json({ displayName, rejoinUrl: `${publicOrigin(req, config)}/r/${token}` });
   });
 
+  registerMenuRoutes({ api, host, requireMember, menus });
+
   // --- Link redirects ---------------------------------------------------------
 
   const linkNotValid = (res, what) =>
@@ -278,7 +287,9 @@ export function outingRoutes({ outings, config, tunnel }) {
 /** Turns validation and service errors into JSON responses; anything else falls through. */
 export function apiErrorHandler(err, req, res, next) {
   if (err instanceof ValidationError) {
-    return res.status(400).json({ error: 'invalid', field: err.field, message: err.message });
+    const status = err.status ?? 400;
+    if (status === 404) return res.status(404).json({ error: 'not_found', message: err.message });
+    return res.status(status).json({ error: 'invalid', field: err.field, message: err.message, details: err.details });
   }
   if (err instanceof ServiceError) {
     return res.status(err.status).json({ error: err.code, message: err.message });

@@ -1,0 +1,122 @@
+Type	Menu item	Portion per order
+Sushi Bar Appetizer	Salmon Mango Wrap	2 pieces
+Sushi Bar Appetizer	Yellowtail Jalapeño	2 pieces
+Sushi Bar Appetizer	Tuna Tataki	2 pieces
+Sushi Bar Appetizer	Spicy Tuna Pizza	2 pieces
+Sashimi	Crabstick	1 piece
+Sashimi	Salmon	1 piece
+Sashimi	Red Snapper	1 piece
+Sashimi	Tuna	1 piece
+Sashimi	Red Clam	1 piece
+Sashimi	Yellowtail	1 piece
+Sashimi	Stripe Bass	1 piece
+Sashimi	Smoked Salmon	1 piece
+Sashimi	Tamago	1 piece
+Sashimi	White Tuna	1 piece
+Sashimi	Mackerel	1 piece
+Sashimi	Pepper White Tuna	1 piece
+Sushi	Crabstick	1 piece
+Sushi	Tuna	1 piece
+Sushi	Smoked Salmon	1 piece
+Sushi	Masago	1 piece
+Sushi	Squid	1 piece
+Sushi	Red Snapper	1 piece
+Sushi	Yellowtail	1 piece
+Sushi	Tofu Skin	1 piece
+Sushi	Shrimp	1 piece
+Sushi	White Tuna	1 piece
+Sushi	Mackerel	1 piece
+Sushi	Tamago	1 piece
+Sushi	Eel	1 piece
+Sushi	Salmon	1 piece
+Sushi	Red Clam	1 piece
+Sushi	Stripe Bass	1 piece
+Cooked Maki	California	1 roll
+Cooked Maki	Shrimp Avocado	1 roll
+Cooked Maki	Cucumber Avocado	1 roll
+Cooked Maki	Peanut Avocado	1 roll
+Cooked Maki	Shrimp Tempura	1 roll
+Cooked Maki	Chicken Tempura	1 roll
+Cooked Maki	Sweet Potato	1 roll
+Cooked Maki	Spider	1 roll
+Cooked Maki	Eel Avocado	1 roll
+Cooked Maki	Spicy Crabmeat	1 roll
+Cooked Maki	Mango Avocado	1 roll
+Cooked Maki	Mushroom Avocado	1 roll
+Raw Maki	Philadelphia	1 roll
+Raw Maki	Spicy Salmon	1 roll
+Raw Maki	Yellowtail Scallion	1 roll
+Raw Maki	Tuna	1 roll
+Raw Maki	Spicy Yellowtail	1 roll
+Raw Maki	Salmon Avocado	1 roll
+Raw Maki	Salmon	1 roll
+Raw Maki	Spicy Tuna	1 roll
+Raw Maki	Tuna Avocado	1 roll
+Cooked Super Roll	Dragon	1 roll
+Cooked Super Roll	Butterfly	1 roll
+Cooked Super Roll	Godzilla	1 roll
+Cooked Super Roll	Crispy Oyster	1 roll
+Cooked Super Roll	Sakura	1 roll
+Cooked Super Roll	Kiwi	1 roll
+Cooked Super Roll	Monster	1 roll
+Cooked Super Roll	Leaping Dragon	1 roll
+Cooked Super Roll	Volcano	1 roll
+Cooked Super Roll	Monkey	1 roll
+Cooked Super Roll	American Dream	1 roll
+Cooked Super Roll	Ocean	1 roll
+Raw Super Roll	Ninja	1 roll
+Raw Super Roll	Dynamite	1 roll
+Raw Super Roll	Aloha	1 roll
+Raw Super Roll	Passion	1 roll
+Raw Super Roll	Fuji	1 roll
+Raw Super Roll	Spicy Dragon	1 roll
+Raw Super Roll	Pink Lady	1 roll
+Raw Super Roll	Country	1 roll
+Raw Super Roll	Sweetie	1 roll
+Raw Super Roll	Fire Dragon	1 roll
+Raw Super Roll	Tuna Amazing	1 roll
+Raw Super Roll	Hawaii	1 roll
+Raw Super Roll	Duet	1 roll
+Raw Super Roll	Sweet Heart	1 roll
+Raw Super Roll	Smokey	1 roll
+Raw Super Roll	Fancy	1 roll
+Soup	Miso	1 order
+Soup	Wonton	1 order
+Soup	Hot Sour	1 order
+Soup	Egg Drop	1 order
+Soup	Thai Lemongrass with Chicken	1 order
+Soup	Thai Lemongrass with Shrimp	1 order
+Salad	House Salad	1 order
+Salad	Seaweed Salad	1 order
+Salad	Crabmeat Salad	1 order
+Salad	Avocado Salad	1 order
+Kitchen Appetizer	Edamame	1 order
+Kitchen Appetizer	Shumai	2 pieces
+Kitchen Appetizer	Yakitori	1 piece
+Kitchen Appetizer	Vegetable Spring Roll	1 order
+Kitchen Appetizer	Pork Gyoza	2 pieces
+Kitchen Appetizer	General Tso’s Chicken	1 order
+Kitchen Appetizer	Vegetable Gyoza	2 pieces
+Kitchen Appetizer	Crab & Cheese Wonton	2 pieces
+Kitchen Appetizer	Crispy Calamari	1 order
+Kitchen Appetizer	Age Dashi Tofu	2 pieces
+Kitchen Appetizer	Sweet & Sour Chicken	1 order
+Kitchen Appetizer	Pork Katsu	1 order
+Noodle & Rice	Vegetable Udon with Soup	1 order
+Noodle & Rice	Vegetable Lo Mein	1 order
+Noodle & Rice	Vegetable Fried Rice	1 order
+Noodle & Rice	White Rice	1 order
+Tempura	Sweet Potato Tempura	1 order
+Tempura	Green Bean Tempura	1 order
+Tempura	Shrimp Tempura	1 order
+Tempura	Chicken Tempura	1 order
+Tempura	Tempura Kani	1 order
+Tempura	Rock Shrimp	1 order
+Teriyaki	Chicken Teriyaki	1 order
+Teriyaki	Red Snapper Teriyaki	1 order
+Teriyaki	Tofu Teriyaki	1 order
+Teriyaki	Barbecue Squid	1 order
+Dessert	Green Tea Ice Cream	1 order
+Dessert	Red Bean Ice Cream	1 order
+Dessert	Vanilla Ice Cream	1 order
+Dessert	Chocolate Ice Cream	1 order

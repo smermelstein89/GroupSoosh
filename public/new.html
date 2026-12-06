@@ -30,6 +30,15 @@
                placeholder="Restaurant name" aria-label="New restaurant name">
         <p class="field-error" data-for="restaurantName" hidden></p>
         <p class="field-error" data-for="restaurantId" hidden></p>
+        <p id="restaurant-menu-note" class="hint" hidden></p>
+      </div>
+
+      <div class="field" id="menu-field" hidden>
+        <label for="menu-text">Menu <span class="muted">(optional, you can add it later)</span></label>
+        <textarea id="menu-text" class="input textarea" rows="6" spellcheck="false"
+                  placeholder="Paste from a spreadsheet (Type, Menu item, Portion columns), or one item per line:&#10;&#10;Sashimi:&#10;Salmon | 1 piece&#10;Tuna | 1 piece"></textarea>
+        <p id="menu-preview" class="hint" aria-live="polite"></p>
+        <p class="field-error" data-for="menuText" hidden></p>
       </div>
 
       <div class="field">

@@ -115,3 +115,100 @@ refresh();
 setInterval(() => {
   if (!busy && !waitingForAddress && document.visibilityState === 'visible') refresh();
 }, 15_000);
+
+// --- Saved restaurants and their menus (M3) ---------------------------------------
+
+const restaurantsEl = document.getElementById('restaurants');
+let openPanel = null; // { id, kind: 'view' | 'replace' }
+
+async function loadRestaurants() {
+  try {
+    const { restaurants } = await api('/api/admin/restaurants');
+    await drawRestaurants(restaurants);
+  } catch (err) {
+    render(restaurantsEl, h('p', { class: 'alert alert--bad' }, err.message));
+  }
+}
+
+async function panelFor(r) {
+  if (openPanel?.id !== r.id) return null;
+  if (openPanel.kind === 'view') {
+    const { categories } = await api(`/api/admin/restaurants/${r.id}/menu`);
+    if (!categories.length) return h('p', { class: 'muted small' }, 'No saved menu.');
+    return h(
+      'div',
+      { class: 'stack stack--tight small' },
+      categories.map((c) =>
+        h('p', {}, h('span', { class: 'strong' }, `${c.name}: `), c.items.map((i) => (i.portion ? `${i.name} (${i.portion})` : i.name)).join(', ')),
+      ),
+    );
+  }
+  const textarea = h('textarea', { class: 'input textarea', rows: '7', spellcheck: 'false', 'aria-label': `New menu for ${r.name}` });
+  const msg = h('p', { class: 'hint', 'aria-live': 'polite' });
+  const save = h('button', { class: 'button button--small', type: 'button' }, 'Save menu');
+  save.addEventListener('click', async () => {
+    save.disabled = true;
+    try {
+      const res = await api(`/api/admin/restaurants/${r.id}/menu`, { method: 'PUT', body: { menuText: textarea.value } });
+      openPanel = null;
+      await loadRestaurants();
+      restaurantsEl.prepend(h('p', { class: 'alert alert--ok', role: 'status' }, `${r.name}: saved ${res.itemCount} items.`));
+    } catch (err) {
+      msg.className = 'hint hint--bad';
+      msg.textContent = err.message;
+      save.disabled = false;
+    }
+  });
+  return h('div', { class: 'stack stack--tight' }, h('p', { class: 'muted small' }, 'Paste the new menu (same formats as when creating an outing).'), textarea, msg, save);
+}
+
+async function drawRestaurants(restaurants) {
+  if (!restaurants.length) return render(restaurantsEl, h('p', { class: 'muted' }, 'None yet. They’re saved when someone creates an outing.'));
+  const rows = [];
+  for (const r of restaurants) {
+    const toggle = (kind) => () => {
+      openPanel = openPanel?.id === r.id && openPanel.kind === kind ? null : { id: r.id, kind };
+      drawRestaurants(restaurants);
+    };
+    rows.push(
+      h(
+        'div',
+        { class: 'restaurant stack stack--tight' },
+        h('p', { class: 'strong' }, r.name),
+        h(
+          'p',
+          { class: 'muted small' },
+          `${r.itemCount} item${r.itemCount === 1 ? '' : 's'} · ${r.outingCount} outing${r.outingCount === 1 ? '' : 's'}`,
+        ),
+        h(
+          'div',
+          { class: 'row' },
+          r.itemCount ? h('button', { class: 'link-button', type: 'button', onclick: toggle('view') }, 'View menu') : null,
+          h('button', { class: 'link-button', type: 'button', onclick: toggle('replace') }, r.itemCount ? 'Replace menu' : 'Add menu'),
+          h(
+            'button',
+            {
+              class: 'link-button link-button--bad',
+              type: 'button',
+              onclick: async () => {
+                if (!confirm(`Delete ${r.name} and its saved menu? Past outings keep their menus.`)) return;
+                try {
+                  await api(`/api/admin/restaurants/${r.id}`, { method: 'DELETE' });
+                  if (openPanel?.id === r.id) openPanel = null;
+                  loadRestaurants();
+                } catch (err) {
+                  alert(err.message);
+                }
+              },
+            },
+            'Delete',
+          ),
+        ),
+        await panelFor(r),
+      ),
+    );
+  }
+  render(restaurantsEl, rows);
+}
+
+loadRestaurants();

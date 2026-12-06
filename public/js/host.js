@@ -90,6 +90,7 @@ async function refresh() {
         'nav',
         { class: 'row' },
         h('a', { class: 'button', href: `/o/${outing.publicId}/host/share` }, 'Share / QR'),
+        h('a', { class: 'button button--secondary', href: `/o/${outing.publicId}/host/menu` }, 'Edit menu'),
         h('a', { class: 'button button--secondary', href: `/o/${outing.publicId}` }, 'My order'),
       ),
       h('section', { class: 'stack' }, h('h2', {}, 'People'), shell.count, shell.list),

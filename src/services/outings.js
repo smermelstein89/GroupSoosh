@@ -1,5 +1,5 @@
 /**
- * Outings and joining (M2): business rules and transactions.
+ * Outings and joining (M2), with the menu snapshot (M3): business rules and transactions.
  * Routes call these; nothing here knows about HTTP except the error statuses.
  */
 
@@ -23,13 +23,11 @@ export class ServiceError extends Error {
 const isUniqueViolation = (err, indexOrColumn) =>
   err?.code === 'SQLITE_CONSTRAINT_UNIQUE' && err.message.includes(indexOrColumn);
 
-export function createOutingService(db) {
+export function createOutingService(db, { menus }) {
   const q = {
     restaurantById: db.prepare('SELECT id, name FROM restaurants WHERE id = ?'),
     restaurantByName: db.prepare('SELECT id, name FROM restaurants WHERE name = ? COLLATE NOCASE'),
     insertRestaurant: db.prepare('INSERT INTO restaurants (name) VALUES (?)'),
-    listRestaurants: db.prepare('SELECT id, name FROM restaurants ORDER BY name COLLATE NOCASE'),
-    menuForRestaurant: db.prepare('SELECT id FROM menus WHERE restaurant_id = ? ORDER BY id LIMIT 1'),
     insertOuting: db.prepare(
       `INSERT INTO outings (public_id, room_code, name, restaurant_id, restaurant_name, source_menu_id, host_token_hash)
        VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -69,18 +67,20 @@ export function createOutingService(db) {
     return { id: Number(id), name: restaurantName };
   }
 
-  const createTx = db.transaction(({ name, restaurant, hostName, roomCode, publicId, hostToken }) => {
-    const menu = q.menuForRestaurant.get(restaurant.id);
+  const createTx = db.transaction(({ name, restaurant, hostName, roomCode, publicId, hostToken, menu }) => {
+    // A pasted menu becomes the restaurant's saved menu; otherwise use the saved one (if any).
+    const menuId = menu ? menus.saveMenuForNewOuting(restaurant, menu) : menus.menuIdFor(restaurant.id);
     const outingId = q.insertOuting.run(
       publicId,
       roomCode,
       name,
       restaurant.id,
       restaurant.name,
-      menu?.id ?? null,
+      menuId,
       hashToken(hostToken),
     ).lastInsertRowid;
-    // Menu snapshot into outing_categories / outing_items arrives with menus in M3.
+    // Freeze the menu into the outing (plan, section 4): later edits to the saved menu don't reach it.
+    menus.snapshot(outingId, menuId);
     q.insertRound.run(outingId);
     // Decision D2: the host is also a participant who orders.
     q.insertParticipant.run(outingId, hostName, hashToken(hostParticipantToken(hostToken)), 1);
@@ -88,15 +88,11 @@ export function createOutingService(db) {
   });
 
   return {
-    listRestaurants() {
-      return q.listRestaurants.all();
-    },
-
     /**
      * Creates the outing, round 1 and the host's participant row in one transaction.
      * Returns the secrets once; only their hashes are stored.
      */
-    createOuting({ name, restaurantId, restaurantName, hostName }) {
+    createOuting({ name, restaurantId, restaurantName, hostName, menu = null }) {
       for (let attempt = 0; attempt < 10; attempt++) {
         const hostToken = newToken();
         const roomCode = newRoomCode();
@@ -104,7 +100,7 @@ export function createOutingService(db) {
         try {
           const outing = db.transaction(() => {
             const restaurant = resolveRestaurant({ restaurantId, restaurantName });
-            createTx({ name, restaurant, hostName, roomCode, publicId, hostToken });
+            createTx({ name, restaurant, hostName, roomCode, publicId, hostToken, menu });
             return { publicId, roomCode, name, restaurantName: restaurant.name };
           })();
           return {

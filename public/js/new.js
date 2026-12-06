@@ -1,5 +1,4 @@
-// Create outing: name, restaurant (saved or new), host's name.
-// A menu for a new restaurant is added in M3 (paste-in import).
+// Create outing: name, restaurant (saved or new, with a pasted menu), host's name.
 
 import { h, api, ApiError, rememberOuting } from './lib.js';
 
@@ -8,9 +7,57 @@ const select = document.getElementById('restaurant');
 const newName = document.getElementById('restaurant-name');
 const formError = document.getElementById('form-error');
 const submit = form.querySelector('button[type="submit"]');
+const menuField = document.getElementById('menu-field');
+const menuText = document.getElementById('menu-text');
+const menuPreview = document.getElementById('menu-preview');
+const menuNote = document.getElementById('restaurant-menu-note');
+const itemCounts = new Map();
 
 function syncRestaurantInput() {
-  newName.hidden = select.value !== 'new';
+  const isNew = select.value === 'new';
+  newName.hidden = !isNew;
+  menuField.hidden = !isNew;
+  const count = itemCounts.get(select.value);
+  menuNote.hidden = isNew;
+  menuNote.textContent = count
+    ? `Uses its saved menu (${count} items). You can change this outing's copy after creating it.`
+    : 'No saved menu yet. You can paste one in after creating the outing.';
+}
+
+// Live preview of the pasted menu: what will be imported, or what's wrong.
+let previewTimer;
+let previewSeq = 0;
+menuText.addEventListener('input', () => {
+  clearTimeout(previewTimer);
+  previewTimer = setTimeout(previewMenu, 400);
+});
+
+async function previewMenu() {
+  const text = menuText.value;
+  const seq = ++previewSeq;
+  if (!text.trim()) {
+    menuPreview.textContent = '';
+    menuPreview.className = 'hint';
+    return;
+  }
+  try {
+    const p = await api('/api/menu/preview', { method: 'POST', body: { menuText: text } });
+    if (seq !== previewSeq) return;
+    if (p.errorCount) {
+      const e = p.errors[0];
+      menuPreview.className = 'hint hint--bad';
+      menuPreview.textContent = `${e.line ? `Line ${e.line}: ` : ''}${e.message}${p.errorCount > 1 ? ` (+${p.errorCount - 1} more)` : ''}`;
+    } else {
+      const cats = p.categories.map((c) => c.name);
+      const shown = cats.slice(0, 4).join(', ') + (cats.length > 4 ? `, +${cats.length - 4} more` : '');
+      menuPreview.className = 'hint hint--ok';
+      menuPreview.textContent =
+        `✓ ${p.itemCount} items in ${cats.length} ${cats.length === 1 ? 'category' : 'categories'}: ${shown}.` +
+        (p.warningCount ? ` ${p.warningCount} note${p.warningCount > 1 ? 's' : ''}: ${p.warnings[0].message}` : '');
+    }
+  } catch {
+    // Preview is a convenience; the server checks again on Create.
+  }
 }
 select.addEventListener('change', () => {
   syncRestaurantInput();
@@ -20,7 +67,10 @@ select.addEventListener('change', () => {
 async function loadRestaurants() {
   try {
     const { restaurants } = await api('/api/restaurants');
-    for (const r of restaurants) select.append(h('option', { value: String(r.id) }, r.name));
+    for (const r of restaurants) {
+      itemCounts.set(String(r.id), r.itemCount);
+      select.append(h('option', { value: String(r.id) }, r.itemCount ? `${r.name} (${r.itemCount} items)` : r.name));
+    }
     // Default to the most likely choice: a saved restaurant if there is one.
     if (restaurants.length) select.value = String(restaurants[0].id);
   } catch {
@@ -50,7 +100,10 @@ form.addEventListener('submit', async (event) => {
     name: document.getElementById('name').value,
     hostName: document.getElementById('host-name').value,
   };
-  if (select.value === 'new') body.restaurantName = newName.value;
+  if (select.value === 'new') {
+    body.restaurantName = newName.value;
+    if (menuText.value.trim()) body.menuText = menuText.value;
+  }
   else body.restaurantId = Number(select.value);
 
   submit.disabled = true;

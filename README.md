@@ -11,6 +11,8 @@ The plan, decisions and project log live in the GroupSoosh MVP Plan & Project Ha
 - Milestone 0 (skeleton): server, database with the full initial schema, health check, tests.
 - Milestone 1 (online): Proxmox container setup, systemd services, Cloudflare Quick Tunnel, deploy script. See [deploy/DEPLOY.md](deploy/DEPLOY.md).
 - Milestone 2 (outings and joining): create an outing, room code, host link, Join screen, identity cookies, rejoin links, Share screen with QR.
+- Home network and admin: the app is also on the home network through Caddy; `/admin` (home network only, password in Caddy) turns the public tunnel on and off and manages saved restaurants. The Share screen offers both the public and the home links.
+- Milestone 3 (menus): paste-in menu import (spreadsheet copy, CSV, or one item per line), saved restaurant menus, menu snapshot into each outing, host menu editor (fix, add, reorder, sold out), Order screen with category tabs and search. Ordering itself is M4.
 
 ## Requirements
 
@@ -61,8 +63,13 @@ src/
   validate.js        Input validation for every field the API accepts
   tokens.js          Room codes, secret tokens and their SHA-256 hashes
   cookies.js         Identity cookies (one participant and one host cookie per outing)
+  menu-import.js     Paste-in menu parser (tab-separated, CSV, one item per line)
+  tunnel.js          Quick Tunnel status and start/stop via systemctl
   services/outings.js  Create, join, rejoin, participants (business rules, transactions)
+  services/menus.js    Saved menus, snapshot into an outing, edits to the outing's copy
   routes/outings.js    API routes, host and rejoin links, cookie-to-identity middleware
+  routes/menus.js      Menu preview, outing menu, host menu editing
+  routes/admin.js      /admin: tunnel on/off, saved restaurants (home network only)
   db/index.js        Opens SQLite with WAL and foreign keys, runs migrations
   db/migrate.js      Migration runner (tracks PRAGMA user_version)
 test/
@@ -70,6 +77,9 @@ test/
   health.test.js     HTTP checks: health, home page, 404s, bad JSON
   schema.test.js     Proves the database enforces the integrity rules
   outings.test.js    M2: creating, joining, rejoin and host links, host-only access
+  admin.test.js      Admin access rules, tunnel control, Share links
+  menus.test.js      M3: import of the real 121-item menu, snapshot, editing, access
+  fixtures/          The AYCE Sushi menu columns (no people's names or orders)
 ```
 
 ## Database migrations

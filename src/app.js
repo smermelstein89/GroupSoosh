@@ -1,6 +1,7 @@
 import express from 'express';
 import { fileURLToPath } from 'node:url';
 import { createOutingService } from './services/outings.js';
+import { createMenuService } from './services/menus.js';
 import { outingRoutes, apiErrorHandler } from './routes/outings.js';
 import { adminRoutes } from './routes/admin.js';
 import { createTunnelControl } from './tunnel.js';
@@ -16,6 +17,7 @@ const PAGES = {
   '/o/:publicId/mine': 'mine.html',
   '/o/:publicId/host': 'host.html',
   '/o/:publicId/host/share': 'share.html',
+  '/o/:publicId/host/menu': 'menu.html',
 };
 
 /**
@@ -24,9 +26,10 @@ const PAGES = {
  */
 export function createApp({ db, config, tunnel }) {
   const app = express();
-  const outings = createOutingService(db);
+  const menus = createMenuService(db);
+  const outings = createOutingService(db, { menus });
   tunnel ??= createTunnelControl({ unit: config.tunnelUnit, metricsUrl: config.tunnelMetricsUrl });
-  const routes = outingRoutes({ outings, config, tunnel });
+  const routes = outingRoutes({ outings, menus, config, tunnel });
 
   app.disable('x-powered-by');
   app.set('trust proxy', config.trustProxy);
@@ -56,7 +59,7 @@ export function createApp({ db, config, tunnel }) {
     res.set('Cache-Control', 'no-store');
     next();
   });
-  app.use(adminRoutes({ config, tunnel }));
+  app.use(adminRoutes({ config, tunnel, menus }));
   app.use('/api', routes.api);
   app.use(routes.links);
 
