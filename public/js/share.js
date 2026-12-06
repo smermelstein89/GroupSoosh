@@ -100,12 +100,15 @@ async function start() {
     );
 
   // --- Tunnel off: say why there's no public link -------------------------------
+  const starting = share.tunnel.state === 'active' || share.tunnel.state === 'activating';
   const tunnelOff =
     share.tunnel.usesTunnel && !links.some((l) => l.kind === 'public')
       ? h(
           'p',
           { class: 'alert alert--warn' },
-          'The public link is off, so only people on your home Wi-Fi can join. Turn it on from the Admin page on your home network.',
+          starting
+            ? 'The public link is starting up. Reload this page in a minute to get it; until then only people on your home Wi-Fi can join.'
+            : 'The public link is off, so only people on your home Wi-Fi can join. Turn it on from the Admin page on your home network.',
         )
       : null;
 
