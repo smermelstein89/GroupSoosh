@@ -1,0 +1,66 @@
+/**
+ * Admin: turn the public tunnel on and off, and see both addresses.
+ *
+ * Reachable only when the request's direct peer is listed in ADMIN_PEERS, which
+ * in production is the home reverse proxy (Caddy). Caddy asks for a password
+ * first, and the container firewall lets nothing else reach the app's port.
+ * Requests through the public tunnel come from 127.0.0.1 and get a plain 404,
+ * as does everyone else, so the page's existence isn't advertised.
+ */
+
+import express from 'express';
+import { fileURLToPath } from 'node:url';
+import { TUNNEL_ACTIONS } from '../tunnel.js';
+
+const PUBLIC_DIR = fileURLToPath(new URL('../../public/', import.meta.url));
+
+/** The TCP peer's address, ignoring X-Forwarded-For (which a client could fake). */
+function peerAddress(req) {
+  const addr = req.socket.remoteAddress ?? '';
+  return addr.startsWith('::ffff:') ? addr.slice(7) : addr;
+}
+
+export function adminRoutes({ config, tunnel }) {
+  const allowed = new Set(config.adminPeers);
+
+  const onlyAdminPeers = (req, res, next) => {
+    if (allowed.has(peerAddress(req))) return next();
+    if (req.path.startsWith('/api/')) return res.status(404).json({ error: 'not_found' });
+    res.status(404).type('text/plain').send('Not found');
+  };
+
+  const router = express.Router();
+  router.use(['/admin', '/api/admin'], onlyAdminPeers);
+
+  router.get('/admin', (req, res) => {
+    res.set('Cache-Control', 'no-store').sendFile('admin.html', { root: PUBLIC_DIR });
+  });
+
+  router.get('/api/admin/tunnel', async (req, res) => {
+    const status = await tunnel.status();
+    res.set('Cache-Control', 'no-store').json({
+      state: status.state,
+      publicUrl: status.publicUrl,
+      homeUrl: config.homeUrl,
+      // With BASE_URL (own domain, M7) the tunnel is no longer the public address.
+      baseUrl: config.baseUrl,
+    });
+  });
+
+  router.post('/api/admin/tunnel', async (req, res) => {
+    const action = req.body?.action;
+    if (!TUNNEL_ACTIONS.has(action)) {
+      return res.status(400).json({ error: 'invalid', field: 'action', message: 'Use start, stop or restart.' });
+    }
+    try {
+      await tunnel.control(action);
+    } catch (err) {
+      console.error(`Tunnel ${action} failed:`, err.message);
+      return res.status(502).json({ error: 'tunnel_failed', message: `Couldn't ${action} the tunnel: ${err.message}` });
+    }
+    console.log(`Tunnel ${action} requested from the admin page`);
+    res.status(202).json({ ok: true, action });
+  });
+
+  return router;
+}

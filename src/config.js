@@ -28,6 +28,20 @@ export function loadConfig(env = process.env) {
     cookieSecure = env.COOKIE_SECURE === 'true';
   }
 
+  // The address on the home network (through Caddy), shown next to the public
+  // tunnel address on the Share and admin screens. Optional.
+  const homeUrl = env.HOME_URL ? new URL(env.HOME_URL).origin : null;
+
+  // The admin page (tunnel on/off) answers only requests whose direct peer is
+  // one of these IPs: the home reverse proxy, which also asks for a password.
+  // Never list 127.0.0.1 in production: the tunnel connects from there.
+  const adminPeers = (env.ADMIN_PEERS ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const tunnelMetricsUrl = new URL(env.TUNNEL_METRICS_URL ?? 'http://127.0.0.1:20241').origin;
+
   return {
     port,
     host: env.HOST ?? '127.0.0.1',
@@ -36,5 +50,9 @@ export function loadConfig(env = process.env) {
     trustProxy: env.TRUST_PROXY ?? 'loopback',
     nodeEnv,
     cookieSecure,
+    homeUrl,
+    adminPeers,
+    tunnelUnit: env.TUNNEL_UNIT ?? 'cloudflared-quick.service',
+    tunnelMetricsUrl,
   };
 }

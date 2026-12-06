@@ -333,11 +333,13 @@ test('a new rejoin link is refused for the host and for people in other outings'
 
 // --- Share ------------------------------------------------------------------
 
-test('share info and QR point at the join link', async () => {
-  const { host, publicId, roomCode } = await createOuting();
+test('with no tunnel and no home address, share falls back to the address in use', async () => {
+  const { host, publicId, roomCode, hostUrl } = await createOuting();
   const share = await host.get(`/api/outings/${publicId}/host/share`);
   assert.equal(share.data.roomCode, roomCode);
-  assert.equal(share.data.inviteUrl, `${srv.baseUrl}/j/${roomCode}`);
+  assert.deepEqual(share.data.links, [
+    { kind: 'current', inviteUrl: `${srv.baseUrl}/j/${roomCode}`, hostUrl },
+  ]);
 
   const qr = await host.get(`/api/outings/${publicId}/host/qr.svg`);
   assert.match(qr.headers.get('content-type'), /image\/svg\+xml/);

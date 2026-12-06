@@ -43,6 +43,12 @@ run_tests() {
 install_units() {
   install -m 0644 "$APP_DIR/deploy/groupsoosh.service" /etc/systemd/system/groupsoosh.service
   install -m 0644 "$APP_DIR/deploy/cloudflared-quick.service" /etc/systemd/system/cloudflared-quick.service
+  # Admin page: the app may start/stop/restart the tunnel unit (needs polkitd).
+  if [ -d /etc/polkit-1/rules.d ]; then
+    install -m 0644 "$APP_DIR/deploy/50-groupsoosh-tunnel.rules" /etc/polkit-1/rules.d/50-groupsoosh-tunnel.rules
+  else
+    echo "    NOTE: polkitd not installed; the admin page can't switch the tunnel (apt-get install polkitd)."
+  fi
   systemctl daemon-reload
 }
 

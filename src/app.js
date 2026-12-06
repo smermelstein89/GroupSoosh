@@ -2,6 +2,8 @@ import express from 'express';
 import { fileURLToPath } from 'node:url';
 import { createOutingService } from './services/outings.js';
 import { outingRoutes, apiErrorHandler } from './routes/outings.js';
+import { adminRoutes } from './routes/admin.js';
+import { createTunnelControl } from './tunnel.js';
 
 const PUBLIC_DIR = fileURLToPath(new URL('../public/', import.meta.url));
 
@@ -20,10 +22,11 @@ const PAGES = {
  * Builds the Express app. Kept separate from server.js so tests can start
  * it on a random port with an in-memory database.
  */
-export function createApp({ db, config }) {
+export function createApp({ db, config, tunnel }) {
   const app = express();
   const outings = createOutingService(db);
-  const routes = outingRoutes({ outings, config });
+  tunnel ??= createTunnelControl({ unit: config.tunnelUnit, metricsUrl: config.tunnelMetricsUrl });
+  const routes = outingRoutes({ outings, config, tunnel });
 
   app.disable('x-powered-by');
   app.set('trust proxy', config.trustProxy);
@@ -53,6 +56,7 @@ export function createApp({ db, config }) {
     res.set('Cache-Control', 'no-store');
     next();
   });
+  app.use(adminRoutes({ config, tunnel }));
   app.use('/api', routes.api);
   app.use(routes.links);
 

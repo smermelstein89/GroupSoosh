@@ -25,7 +25,7 @@ main() {
   apt-get update
   apt-get -y upgrade
   apt-get -y install ca-certificates curl gnupg git openssh-client \
-    build-essential python3 sqlite3 qrencode unattended-upgrades
+    build-essential python3 sqlite3 qrencode unattended-upgrades polkitd
 
   echo "==> Turning on automatic security updates"
   cat > /etc/apt/apt.conf.d/20auto-upgrades <<'EOF'

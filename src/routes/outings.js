@@ -63,7 +63,7 @@ const outingSummary = (o) => ({
   version: o.version,
 });
 
-export function outingRoutes({ outings, config }) {
+export function outingRoutes({ outings, config, tunnel }) {
   const api = express.Router();
   const links = express.Router();
   const cookieOpts = { secure: config.cookieSecure };
@@ -189,17 +189,48 @@ export function outingRoutes({ outings, config }) {
     });
   });
 
-  host.get('/share', (req, res) => {
-    const origin = publicOrigin(req, config);
+  /**
+   * The addresses this outing can be reached on, best first:
+   *   public  BASE_URL, or the tunnel's current trycloudflare address (works anywhere)
+   *   home    HOME_URL, through the home reverse proxy (home Wi-Fi only)
+   *   current the address this request came in on, when neither is known (local dev)
+   */
+  async function reachableOrigins(req) {
+    let tunnelState = { state: 'unknown', publicUrl: null };
+    try {
+      tunnelState = await tunnel.status();
+    } catch {
+      // Status is informational here; sharing still works without it.
+    }
+    const origins = [];
+    const publicUrl = config.baseUrl ?? tunnelState.publicUrl;
+    if (publicUrl) origins.push({ kind: 'public', origin: publicUrl });
+    if (config.homeUrl) origins.push({ kind: 'home', origin: config.homeUrl });
+    if (origins.length === 0) origins.push({ kind: 'current', origin: publicOrigin(req, config) });
+    return { tunnel: tunnelState, origins };
+  }
+
+  host.get('/share', async (req, res) => {
+    const { tunnel: t, origins } = await reachableOrigins(req);
+    const code = req.outing.room_code;
     res.json({
-      roomCode: req.outing.room_code,
-      inviteUrl: `${origin}/j/${req.outing.room_code}`,
-      hostUrl: `${origin}/h/${req.who.hostToken}`,
+      roomCode: code,
+      tunnel: { state: t.state, usesTunnel: !config.baseUrl },
+      links: origins.map(({ kind, origin }) => ({
+        kind,
+        inviteUrl: `${origin}/j/${code}`,
+        hostUrl: `${origin}/h/${req.who.hostToken}`,
+      })),
     });
   });
 
+  // ?for=public|home|current picks which invite link the QR opens; default: the best one.
   host.get('/qr.svg', async (req, res) => {
-    const inviteUrl = `${publicOrigin(req, config)}/j/${req.outing.room_code}`;
+    const { origins } = await reachableOrigins(req);
+    const wanted = typeof req.query.for === 'string' ? req.query.for : origins[0].kind;
+    const match = origins.find((o) => o.kind === wanted);
+    if (!match) return res.status(404).json({ error: 'not_found', message: 'That link is not available right now.' });
+    const inviteUrl = `${match.origin}/j/${req.outing.room_code}`;
     const svg = await QRCode.toString(inviteUrl, { type: 'svg', margin: 2, errorCorrectionLevel: 'M' });
     res.type('image/svg+xml').set('Cache-Control', 'no-store').send(svg);
   });

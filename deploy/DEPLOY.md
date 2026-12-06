@@ -103,3 +103,27 @@ bash /opt/groupsoosh/deploy/install.sh
 | `npm ci` errors about `better-sqlite3` building | Re-run `bootstrap.sh` (it installs the build tools), then `install.sh` |
 | New address shows a Cloudflare error page | Wait a minute: new Quick Tunnel addresses take a moment to go live |
 | Health check failed | `journalctl -u groupsoosh -n 50` shows why |
+
+## Home network address and admin page
+
+The app can also be reached on the home network through Caddy, and has an
+admin page there to switch the public tunnel on and off.
+
+On the container, `/etc/groupsoosh/env`:
+
+```
+HOST=0.0.0.0                                   # Caddy connects over the network
+TRUST_PROXY=loopback, 192.168.38.199           # cloudflared and Caddy
+HOME_URL=https://groupsoosh.home.smmtech.win   # shown on Share and Admin
+ADMIN_PEERS=192.168.38.199                     # only Caddy may open /admin
+```
+
+- `/etc/nftables.conf` lets port 3000 accept only localhost and Caddy.
+- `polkitd` plus `deploy/50-groupsoosh-tunnel.rules` (installed by `deploy.sh`)
+  let the app start, stop and restart `cloudflared-quick.service` only.
+- cloudflared's metrics are pinned to `127.0.0.1:20241`; the app reads the
+  current public address from `/quicktunnel` there.
+- Requests through the tunnel come from 127.0.0.1, so `/admin` is a 404 on
+  the public address. Never put 127.0.0.1 in `ADMIN_PEERS`.
+- Caddy asks for a password on `/admin*` and `/api/admin*`. Set or change it
+  on the Caddy container with `/root/groupsoosh-admin-password.sh`.

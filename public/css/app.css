@@ -207,3 +207,20 @@ a { color: var(--accent); }
 .qr--large { width: min(85vw, 70vh); cursor: zoom-out; }
 .qr-overlay__code { font-size: 2.5rem; font-weight: 800; letter-spacing: 0.15em; }
 .qr-overlay .muted { color: #57534e; }
+
+/* --- Share links and admin ------------------------------------------------- */
+
+.strong { font-weight: 600; }
+.stack--tight > * + * { margin-top: 0.35rem; }
+.alert--warn { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--text); }
+.chip--bad { background: var(--bad); color: #fff; margin-left: 0; }
+.segmented {
+  display: flex; padding: 3px; gap: 3px; border-radius: var(--radius);
+  background: var(--bg); border: 1px solid var(--border);
+}
+.segmented__item {
+  flex: 1; min-height: 40px; border: 0; border-radius: calc(var(--radius) - 3px);
+  background: transparent; color: var(--muted); font: inherit; font-weight: 600; cursor: pointer;
+}
+.segmented__item[aria-selected="true"] { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgb(0 0 0 / 0.12); }
+.segmented__item:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
