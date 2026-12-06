@@ -1,0 +1,28 @@
+[Unit]
+Description=GroupSoosh web app
+After=network.target
+
+[Service]
+Type=simple
+User=groupsoosh
+Group=groupsoosh
+WorkingDirectory=/opt/groupsoosh
+EnvironmentFile=/etc/groupsoosh/env
+ExecStart=/usr/bin/node src/server.js
+Restart=on-failure
+RestartSec=2
+
+# Creates /var/lib/groupsoosh owned by the app user; the database lives here.
+StateDirectory=groupsoosh
+StateDirectoryMode=0750
+
+# Hardening: the running app can write only to its database folder.
+# If the service fails with status 226/NAMESPACE, turn on "nesting"
+# for the container in Proxmox (Options -> Features).
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

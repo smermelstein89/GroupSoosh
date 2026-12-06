@@ -1,0 +1,19 @@
+[Unit]
+Description=Cloudflare Quick Tunnel for GroupSoosh (testing; address changes on restart)
+After=network-online.target groupsoosh.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/cloudflared tunnel --no-autoupdate --url http://127.0.0.1:3000
+Restart=on-failure
+RestartSec=5
+
+# Runs as a throwaway unprivileged user; a Quick Tunnel needs no credentials.
+DynamicUser=yes
+StateDirectory=cloudflared-quick
+Environment=HOME=/var/lib/cloudflared-quick
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target
