@@ -22,7 +22,7 @@ function peerAddress(req) {
   return addr.startsWith('::ffff:') ? addr.slice(7) : addr;
 }
 
-export function adminRoutes({ config, tunnel, menus }) {
+export function adminRoutes({ config, tunnel, menus, access }) {
   const allowed = new Set(config.adminPeers);
 
   const onlyAdminPeers = (req, res, next) => {
@@ -62,6 +62,22 @@ export function adminRoutes({ config, tunnel, menus }) {
     }
     console.log(`Tunnel ${action} requested from the admin page`);
     res.status(202).json({ ok: true, action });
+  });
+
+  // --- Host passcode: who may create outings on the public address ---------------
+
+  router.get('/api/admin/host-passcode', (req, res) => {
+    res.json({ set: access.passcodeSet(), updatedAt: access.passcodeUpdatedAt() });
+  });
+
+  router.put('/api/admin/host-passcode', (req, res) => {
+    const passcode = req.body?.passcode;
+    if (typeof passcode !== 'string' || [...passcode].length < 6 || [...passcode].length > 64) {
+      throw new ValidationError('passcode', 'Use 6 to 64 characters.');
+    }
+    access.setPasscode(passcode);
+    console.log('Host passcode changed from the admin page');
+    res.json({ set: true, updatedAt: access.passcodeUpdatedAt() });
   });
 
   // --- Saved restaurants and menus (M3) ------------------------------------------

@@ -212,3 +212,43 @@ async function drawRestaurants(restaurants) {
 }
 
 loadRestaurants();
+
+// --- Host passcode ------------------------------------------------------------------
+
+const passState = document.getElementById('passcode-state');
+const passForm = document.getElementById('passcode-form');
+const passInput = document.getElementById('new-passcode');
+const passMsg = document.getElementById('passcode-msg');
+
+function showPasscode({ set, updatedAt }) {
+  passState.textContent = set ? 'Set' : 'Not set';
+  passState.className = set ? 'chip' : 'chip chip--bad';
+  if (!set) {
+    passMsg.className = 'hint hint--bad';
+    passMsg.textContent = 'Not set: nobody can create outings on the public address.';
+  } else if (updatedAt) {
+    passMsg.className = 'hint';
+    passMsg.textContent = `Last changed ${new Date(updatedAt).toLocaleString()}.`;
+  }
+}
+
+passForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  if ([...passInput.value].length < 6) {
+    passMsg.className = 'hint hint--bad';
+    passMsg.textContent = 'Use at least 6 characters.';
+    return;
+  }
+  try {
+    const res = await api('/api/admin/host-passcode', { method: 'PUT', body: { passcode: passInput.value } });
+    passInput.value = '';
+    showPasscode(res);
+    passMsg.className = 'hint hint--ok';
+    passMsg.textContent = '✓ Saved. Phones that used the old passcode need the new one.';
+  } catch (err) {
+    passMsg.className = 'hint hint--bad';
+    passMsg.textContent = err.message;
+  }
+});
+
+api('/api/admin/host-passcode').then(showPasscode).catch(() => {});

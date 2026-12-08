@@ -27,6 +27,7 @@ import {
 import { parseCookies, participantCookie, hostCookie, setIdentityCookie } from '../cookies.js';
 import { ServiceError } from '../services/outings.js';
 import { registerMenuRoutes, parseMenuOrThrow } from './menus.js';
+import { RateLimitError, clientIp } from '../rate-limit.js';
 
 /** Where links and QR codes should point: BASE_URL if set, else the address this request came in on. */
 function publicOrigin(req, config) {
@@ -66,7 +67,27 @@ const outingSummary = (o) => ({
   version: o.version,
 });
 
-export function outingRoutes({ outings, menus, orders, config, tunnel }) {
+const CREATOR_COOKIE = 'gs_creator';
+
+/** The TCP peer, ignoring forwarded headers (which a visitor could fake). */
+const peerAddress = (req) => (req.socket.remoteAddress ?? '').replace(/^::ffff:/, '');
+
+export function outingRoutes({ outings, menus, orders, access, limiter, config, tunnel }) {
+  const homePeers = new Set(config.adminPeers);
+
+  /** Creating outings: home network, a remembered phone, or (tests) open. */
+  function canCreate(req) {
+    if (config.openCreate || homePeers.has(peerAddress(req))) return true;
+    return access.isCreator(parseCookies(req.headers.cookie)[CREATOR_COOKIE]);
+  }
+
+  function requireCreator(req, res, next) {
+    if (canCreate(req)) return next();
+    const message = access.passcodeSet()
+      ? 'Enter the host passcode to create an outing.'
+      : 'Creating outings is turned off here. Set a host passcode on the Admin page (home network) first.';
+    res.status(403).json({ error: 'passcode_required', field: 'hostPasscode', message, passcodeSet: access.passcodeSet() });
+  }
   const api = express.Router();
   const links = express.Router();
   const cookieOpts = { secure: config.cookieSecure };
@@ -97,11 +118,33 @@ export function outingRoutes({ outings, menus, orders, config, tunnel }) {
 
   // --- Create ---------------------------------------------------------------
 
-  api.get('/restaurants', (req, res) => {
+  // --- Who may create outings (host passcode) -------------------------------------
+
+  api.get('/create-access', (req, res) => {
+    res.json({ allowed: canCreate(req), passcodeSet: access.passcodeSet() });
+  });
+
+  api.post('/create-access', (req, res) => {
+    const ip = clientIp(req);
+    limiter.check('wrongPasscode', ip, 'Too many wrong passcodes. Please wait 15 minutes and try again.');
+    if (!access.passcodeSet()) {
+      return res.status(403).json({ error: 'passcode_not_set', message: 'No host passcode is set yet. Set one on the Admin page (home network).' });
+    }
+    if (!access.verifyPasscode(req.body?.passcode)) {
+      limiter.fail('wrongPasscode', ip);
+      console.warn(`Wrong host passcode from ${ip}`);
+      return res.status(403).json({ error: 'wrong_passcode', field: 'hostPasscode', message: 'That passcode isn’t right.' });
+    }
+    setIdentityCookie(res, CREATOR_COOKIE, access.creatorToken(), cookieOpts);
+    res.json({ allowed: true, passcodeSet: true });
+  });
+
+  api.get('/restaurants', requireCreator, (req, res) => {
     res.json({ restaurants: menus.listRestaurants().map(({ id, name, itemCount }) => ({ id, name, itemCount })) });
   });
 
-  api.post('/outings', (req, res) => {
+  api.post('/outings', requireCreator, (req, res) => {
+    limiter.hit('createOuting', clientIp(req));
     const body = req.body ?? {};
     const name = cleanOutingName(body.name);
     const hostName = cleanDisplayName(body.hostName);
@@ -136,10 +179,16 @@ export function outingRoutes({ outings, menus, orders, config, tunnel }) {
 
   // --- Join -----------------------------------------------------------------
 
+  // Room codes are the one thing a stranger could guess: every attempt counts,
+  // and wrong codes lock that IP out for a while.
   function joinableOuting(req, res) {
+    const ip = clientIp(req);
+    limiter.hit('join', ip);
+    limiter.check('wrongRoomCode', ip, 'Too many wrong room codes. Please wait 15 minutes, or ask the host for the invite link.');
     const code = normaliseRoomCode(req.params.roomCode);
     const outing = isRoomCode(code) ? outings.findJoinableOuting(code) : null;
     if (!outing) {
+      limiter.fail('wrongRoomCode', ip);
       res.status(404).json({ error: 'not_found', message: 'No open outing has that room code.' });
       return null;
     }
@@ -165,6 +214,7 @@ export function outingRoutes({ outings, menus, orders, config, tunnel }) {
       return res.json({ publicId: outing.public_id, displayName: who.participant.display_name, alreadyJoined: true });
     }
     const displayName = cleanDisplayName(req.body?.displayName);
+    limiter.hit('newParticipant', clientIp(req));
     const { token } = outings.join(outing, displayName);
     setIdentityCookie(res, participantCookie(outing.public_id), token, cookieOpts);
     res.status(201).json({ publicId: outing.public_id, displayName, alreadyJoined: false });
@@ -200,6 +250,7 @@ export function outingRoutes({ outings, menus, orders, config, tunnel }) {
   });
 
   api.put('/outings/:publicId/my-order', requireParticipant, (req, res) => {
+    limiter.hit('submit', `p${req.who.participant.id}`);
     const items = cleanOrderItems(req.body?.items);
     const roundId = cleanRoundId(req.body?.roundId);
     res.json(orders.submit(req.outing, req.who.participant, { roundId, items }));
@@ -281,7 +332,7 @@ export function outingRoutes({ outings, menus, orders, config, tunnel }) {
     res.json({ displayName, rejoinUrl: `${publicOrigin(req, config)}/r/${token}` });
   });
 
-  registerMenuRoutes({ api, host, requireMember, menus });
+  registerMenuRoutes({ api, host, requireMember, menus, limiter, clientIp });
 
   // --- Link redirects ---------------------------------------------------------
 
@@ -291,11 +342,26 @@ export function outingRoutes({ outings, menus, orders, config, tunnel }) {
       .type('text/plain')
       .send(`This ${what} isn't valid any more. Ask the host for a new one, or join again with the room code.`);
 
+  // Bad links count as failures per IP, so tokens can't be guessed (they're 256-bit anyway).
+  function linkGuard(req, res) {
+    try {
+      limiter.check('badLink', clientIp(req));
+      return true;
+    } catch (err) {
+      res.status(429).set('Retry-After', String(err.retryAfterSec)).type('text/plain').send(err.message);
+      return false;
+    }
+  }
+
   // Host link: sets the host cookie (and the host's own participant cookie), then opens the dashboard.
   links.get('/h/:token', (req, res) => {
+    if (!linkGuard(req, res)) return;
     const { token } = req.params;
     const outing = isToken(token) ? outings.findOutingByHostToken(token) : null;
-    if (!outing) return linkNotValid(res, 'host link');
+    if (!outing) {
+      limiter.fail('badLink', clientIp(req));
+      return linkNotValid(res, 'host link');
+    }
     setIdentityCookie(res, hostCookie(outing.public_id), token, cookieOpts);
     setIdentityCookie(res, participantCookie(outing.public_id), hostParticipantToken(token), cookieOpts);
     res.set('Cache-Control', 'no-store').redirect(302, `/o/${outing.public_id}/host`);
@@ -303,10 +369,14 @@ export function outingRoutes({ outings, menus, orders, config, tunnel }) {
 
   // Rejoin link: sets the participant cookie, then opens the outing.
   links.get('/r/:token', (req, res) => {
+    if (!linkGuard(req, res)) return;
     const { token } = req.params;
     const participant = isToken(token) ? outings.findParticipantByToken(token) : null;
     const outing = participant ? outings.findOutingById(participant.outing_id) : null;
-    if (!outing) return linkNotValid(res, 'rejoin link');
+    if (!outing) {
+      limiter.fail('badLink', clientIp(req));
+      return linkNotValid(res, 'rejoin link');
+    }
     setIdentityCookie(res, participantCookie(outing.public_id), token, cookieOpts);
     res.set('Cache-Control', 'no-store').redirect(302, `/o/${outing.public_id}`);
   });
@@ -316,6 +386,10 @@ export function outingRoutes({ outings, menus, orders, config, tunnel }) {
 
 /** Turns validation and service errors into JSON responses; anything else falls through. */
 export function apiErrorHandler(err, req, res, next) {
+  if (err instanceof RateLimitError) {
+    console.warn(`Rate limited ${req.method} ${req.path} from ${clientIp(req)}`);
+    return res.status(429).set('Retry-After', String(err.retryAfterSec)).json({ error: 'rate_limited', message: err.message });
+  }
   if (err instanceof ValidationError) {
     const status = err.status ?? 400;
     if (status === 404) return res.status(404).json({ error: 'not_found', message: err.message });

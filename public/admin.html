@@ -34,6 +34,19 @@
       <div id="home-link"></div>
     </section>
 
+    <section class="card stack" aria-labelledby="passcode-title">
+      <div class="row row--between">
+        <h2 id="passcode-title">Host passcode</h2>
+        <span id="passcode-state" class="chip chip--muted">…</span>
+      </div>
+      <p class="muted small">Needed to create an outing on the public address. Guests never need it: they join with the room code. Changing it signs out every phone that remembered the old one. On your home Wi-Fi no passcode is needed.</p>
+      <form id="passcode-form" class="stack stack--tight" novalidate>
+        <input id="new-passcode" class="input" type="password" autocomplete="new-password" minlength="6" maxlength="64" placeholder="New passcode (6+ characters)" aria-label="New host passcode">
+        <p id="passcode-msg" class="hint" aria-live="polite"></p>
+        <button class="button button--small" type="submit">Save passcode</button>
+      </form>
+    </section>
+
     <section class="card stack" aria-labelledby="restaurants-title">
       <h2 id="restaurants-title">Saved restaurants</h2>
       <p class="muted small">The menu each new outing starts from. Replacing or deleting one never changes an outing that already exists.</p>

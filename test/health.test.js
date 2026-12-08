@@ -13,7 +13,7 @@ after(async () => {
 test('GET /health reports ok and the schema version', async () => {
   const res = await fetch(`${srv.baseUrl}/health`);
   assert.equal(res.status, 200);
-  assert.deepEqual(await res.json(), { ok: true, schemaVersion: 1 });
+  assert.deepEqual(await res.json(), { ok: true, schemaVersion: 2 });
 });
 
 test('home page is served', async () => {

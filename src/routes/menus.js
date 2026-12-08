@@ -39,8 +39,9 @@ function idParam(value) {
   return id;
 }
 
-export function registerMenuRoutes({ api, host, requireMember, menus }) {
+export function registerMenuRoutes({ api, host, requireMember, menus, limiter, clientIp }) {
   api.post('/menu/preview', (req, res) => {
+    limiter.hit('menuPreview', clientIp(req));
     res.json(summarise(parseMenuText(cleanMenuText(req.body?.menuText))));
   });
 
@@ -51,6 +52,12 @@ export function registerMenuRoutes({ api, host, requireMember, menus }) {
   // --- Host: the outing's own copy -----------------------------------------------
 
   const done = (req, res, extra = {}) => res.json({ ok: true, ...extra });
+
+  // Menu changes per outing.
+  host.use('/menu', (req, res, next) => {
+    if (req.method !== 'GET') limiter.hit('menuEdit', `o${req.outing.id}`);
+    next();
+  });
 
   host.get('/menu', (req, res) => {
     res.json(menus.outingMenu(req.outing));

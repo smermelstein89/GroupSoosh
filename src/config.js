@@ -40,6 +40,18 @@ export function loadConfig(env = process.env) {
     .map((s) => s.trim())
     .filter(Boolean);
 
+  const flag = (name, fallback) => {
+    const v = env[name];
+    if (v === undefined || v === '') return fallback;
+    if (['true', 'on', '1'].includes(v)) return true;
+    if (['false', 'off', '0'].includes(v)) return false;
+    throw new Error(`Invalid ${name}: ${v} (use true or false)`);
+  };
+  // Testing only: lets anyone create outings without the host passcode.
+  const openCreate = flag('OPEN_CREATE', false);
+  // Rate limits are on unless turned off (tests turn them off except where tested).
+  const rateLimits = flag('RATE_LIMITS', true);
+
   const tunnelMetricsUrl = new URL(env.TUNNEL_METRICS_URL ?? 'http://127.0.0.1:20241').origin;
 
   return {
@@ -54,5 +66,7 @@ export function loadConfig(env = process.env) {
     adminPeers,
     tunnelUnit: env.TUNNEL_UNIT ?? 'cloudflared-quick.service',
     tunnelMetricsUrl,
+    openCreate,
+    rateLimits,
   };
 }

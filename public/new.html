@@ -14,7 +14,25 @@
     <p><a class="back" href="/">← GroupSoosh</a></p>
     <h1>Create an outing</h1>
 
-    <form id="create-form" class="card stack" novalidate>
+    <p id="access-loading" class="muted">Loading…</p>
+
+    <form id="passcode-form" class="card stack" novalidate hidden>
+      <div class="field">
+        <label for="host-passcode">Host passcode</label>
+        <input id="host-passcode" class="input" type="password" autocomplete="current-password" maxlength="64" required>
+        <p class="hint">Only hosts can start an outing. This phone remembers it for 30 days. Joining an outing needs only the room code.</p>
+        <p class="field-error" data-for="hostPasscode" hidden></p>
+      </div>
+      <button class="button button--block" type="submit">Continue</button>
+    </form>
+
+    <section id="create-closed" class="card stack" hidden>
+      <p>Creating outings is turned off on this address.</p>
+      <p class="muted">Set a host passcode on the Admin page at home (groupsoosh.home.smmtech.win/admin), or create the outing on your home Wi-Fi.</p>
+      <p><a class="button button--secondary" href="/">Join an outing instead</a></p>
+    </section>
+
+    <form id="create-form" class="card stack" novalidate hidden>
       <div class="field">
         <label for="name">Outing name</label>
         <input id="name" class="input" name="name" maxlength="100" placeholder="Friday sushi" required>

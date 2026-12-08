@@ -13,6 +13,7 @@ The plan, decisions and project log live in the GroupSoosh MVP Plan & Project Ha
 - Milestone 2 (outings and joining): create an outing, room code, host link, Join screen, identity cookies, rejoin links, Share screen with QR.
 - Home network and admin: the app is also on the home network through Caddy; `/admin` (home network only, password in Caddy) turns the public tunnel on and off and manages saved restaurants. The Share screen offers both the public and the home links.
 - Milestone 3 (menus): paste-in menu import (spreadsheet copy, CSV, or one item per line), saved restaurant menus, menu snapshot into each outing, host menu editor (fix, add, reorder, sold out), Order screen with category tabs and search.
+- Security (ahead of M7): creating outings on the public address needs the host passcode (set on /admin; stored as a salted scrypt hash; phones remember it for 30 days; open on the home network). Strict per-IP rate limits on room-code guesses, wrong passcodes, bad links, creating outings, and per-person submits.
 - Milestone 4 (ordering): + / − on the Order screen, a private draft kept on the phone, Submit replaces the previous submission in one transaction, My order with an "unsubmitted changes" notice, submitted status on the host dashboard.
 
 ## Requirements
@@ -67,6 +68,8 @@ src/
   cookies.js         Identity cookies (one participant and one host cookie per outing)
   menu-import.js     Paste-in menu parser (tab-separated, CSV, one item per line)
   tunnel.js          Quick Tunnel status and start/stop via systemctl
+  rate-limit.js      Per-IP and per-person rate limits; real client IP behind the tunnel
+  services/host-access.js  Host passcode and the "remembered phone" cookie
   services/outings.js  Create, join, rejoin, participants (business rules, transactions)
   services/menus.js    Saved menus, snapshot into an outing, edits to the outing's copy
   services/orders.js   Submitting an order (transactional replace), submission status
@@ -82,6 +85,7 @@ test/
   outings.test.js    M2: creating, joining, rejoin and host links, host-only access
   admin.test.js      Admin access rules, tunnel control, Share links
   menus.test.js      M3: import of the real 121-item menu, snapshot, editing, access
+  security.test.js   Host passcode and rate limits
   orders.test.js     M4: submit and replace, quantity limits, ownership, other outings' items, sold out
   fixtures/          The AYCE Sushi menu columns (no people's names or orders)
 ```

@@ -127,3 +127,15 @@ ADMIN_PEERS=192.168.38.199                     # only Caddy may open /admin
   the public address. Never put 127.0.0.1 in `ADMIN_PEERS`.
 - Caddy asks for a password on `/admin*` and `/api/admin*`. Set or change it
   on the Caddy container with `/root/groupsoosh-admin-password.sh`.
+
+## Host passcode and rate limits
+
+- On the public address, creating an outing needs the host passcode. Set it on
+  the admin page (home network). Until it's set, creating is closed there;
+  on the home network it always works. Guests only ever need the room code.
+- Rate limits are on by default (`RATE_LIMITS=off` turns them off; don't).
+  Limited: room-code guesses (8 wrong per 15 min per IP), wrong passcodes
+  (5 per 15 min), bad host/rejoin links (8 per 15 min), new outings (4 per
+  hour), joins, submits (15 per minute per person) and menu edits.
+- `OPEN_CREATE=true` lets anyone create outings without the passcode. It's for
+  tests only; never set it on the server.

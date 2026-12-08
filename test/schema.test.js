@@ -6,9 +6,9 @@ import assert from 'node:assert/strict';
 import { makeDb, seedOuting, insertOrder, insertOrderItem } from './helpers/db.js';
 import { migrate } from '../src/db/migrate.js';
 
-test('migrations apply, foreign keys are on, schema is v1', () => {
+test('migrations apply, foreign keys are on, schema is v2', () => {
   const db = makeDb();
-  assert.equal(db.pragma('user_version', { simple: true }), 1);
+  assert.equal(db.pragma('user_version', { simple: true }), 2);
   assert.equal(db.pragma('foreign_keys', { simple: true }), 1);
 
   const tables = db
@@ -27,13 +27,14 @@ test('migrations apply, foreign keys are on, schema is v1', () => {
     'participants',
     'restaurants',
     'rounds',
+    'settings',
   ]);
   db.close();
 });
 
 test('running migrations again changes nothing', () => {
   const db = makeDb();
-  assert.deepEqual(migrate(db), { from: 1, to: 1 });
+  assert.deepEqual(migrate(db), { from: 2, to: 2 });
   db.close();
 });
 

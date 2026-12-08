@@ -10,7 +10,9 @@ import { makeDb } from './db.js';
  */
 export async function startTestServer({ env = {}, tunnel = createFakeTunnel({ active: false }) } = {}) {
   const db = makeDb();
-  const config = loadConfig({ NODE_ENV: 'test', ...env });
+  // Tests create many outings from one IP: open creation and no rate limits,
+  // unless a test turns them back on.
+  const config = loadConfig({ NODE_ENV: 'test', OPEN_CREATE: 'true', RATE_LIMITS: 'off', ...env });
   const app = createApp({ db, config, tunnel });
 
   const server = await new Promise((resolve, reject) => {

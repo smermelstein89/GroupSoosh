@@ -1,4 +1,5 @@
-// Create outing: name, restaurant (saved or new, with a pasted menu), host's name.
+// Create outing: host passcode (public address), then name, restaurant (saved
+// or new, with a pasted menu), host's name.
 
 import { h, api, ApiError, rememberOuting } from './lib.js';
 
@@ -121,7 +122,14 @@ form.addEventListener('submit', async (event) => {
   } catch (err) {
     submit.disabled = false;
     submit.textContent = 'Create outing';
-    if (err instanceof ApiError && err.field) {
+    if (err instanceof ApiError && err.code === 'passcode_required') {
+      // The passcode was changed since this phone entered it.
+      form.hidden = true;
+      passForm.hidden = false;
+      passError.textContent = err.message;
+      passError.hidden = false;
+      passInput.focus();
+    } else if (err instanceof ApiError && err.field) {
       showFieldError(err.field, err.message);
     } else {
       formError.textContent = err.message;
@@ -130,4 +138,51 @@ form.addEventListener('submit', async (event) => {
   }
 });
 
-loadRestaurants();
+// --- Host passcode ----------------------------------------------------------------
+
+const passForm = document.getElementById('passcode-form');
+const passInput = document.getElementById('host-passcode');
+const passError = passForm.querySelector('.field-error');
+
+function showCreateForm() {
+  passForm.hidden = true;
+  form.hidden = false;
+  loadRestaurants();
+  document.getElementById('name').focus();
+}
+
+passForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  passError.hidden = true;
+  const button = passForm.querySelector('button');
+  button.disabled = true;
+  try {
+    await api('/api/create-access', { method: 'POST', body: { passcode: passInput.value } });
+    showCreateForm();
+  } catch (err) {
+    passError.textContent = err.message;
+    passError.hidden = false;
+    passInput.select();
+  } finally {
+    button.disabled = false;
+  }
+});
+
+async function start() {
+  let access = { allowed: false, passcodeSet: true };
+  try {
+    access = await api('/api/create-access');
+  } catch (err) {
+    formError.textContent = err.message;
+  }
+  document.getElementById('access-loading').hidden = true;
+  if (access.allowed) return showCreateForm();
+  if (!access.passcodeSet) {
+    document.getElementById('create-closed').hidden = false;
+    return;
+  }
+  passForm.hidden = false;
+  passInput.focus();
+}
+
+start();

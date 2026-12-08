@@ -3,6 +3,8 @@ import { fileURLToPath } from 'node:url';
 import { createOutingService } from './services/outings.js';
 import { createMenuService } from './services/menus.js';
 import { createOrderService } from './services/orders.js';
+import { createHostAccess } from './services/host-access.js';
+import { createRateLimiter } from './rate-limit.js';
 import { outingRoutes, apiErrorHandler } from './routes/outings.js';
 import { adminRoutes } from './routes/admin.js';
 import { createTunnelControl } from './tunnel.js';
@@ -30,8 +32,10 @@ export function createApp({ db, config, tunnel }) {
   const menus = createMenuService(db);
   const outings = createOutingService(db, { menus });
   const orders = createOrderService(db);
+  const access = createHostAccess(db);
+  const limiter = createRateLimiter({ enabled: config.rateLimits });
   tunnel ??= createTunnelControl({ unit: config.tunnelUnit, metricsUrl: config.tunnelMetricsUrl });
-  const routes = outingRoutes({ outings, menus, orders, config, tunnel });
+  const routes = outingRoutes({ outings, menus, orders, access, limiter, config, tunnel });
 
   app.disable('x-powered-by');
   app.set('trust proxy', config.trustProxy);
@@ -61,7 +65,7 @@ export function createApp({ db, config, tunnel }) {
     res.set('Cache-Control', 'no-store');
     next();
   });
-  app.use(adminRoutes({ config, tunnel, menus }));
+  app.use(adminRoutes({ config, tunnel, menus, access }));
   app.use('/api', routes.api);
   app.use(routes.links);
 
