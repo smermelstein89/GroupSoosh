@@ -12,6 +12,8 @@ import {
   cleanRestaurantName,
   cleanDisplayName,
   cleanId,
+  cleanOrderItems,
+  cleanRoundId,
   ValidationError,
 } from '../validate.js';
 import {
@@ -64,7 +66,7 @@ const outingSummary = (o) => ({
   version: o.version,
 });
 
-export function outingRoutes({ outings, menus, config, tunnel }) {
+export function outingRoutes({ outings, menus, orders, config, tunnel }) {
   const api = express.Router();
   const links = express.Router();
   const cookieOpts = { secure: config.cookieSecure };
@@ -176,6 +178,7 @@ export function outingRoutes({ outings, menus, config, tunnel }) {
     res.json({
       outing: outingSummary(req.outing),
       me: {
+        participantId: participant?.id ?? null,
         displayName: participant?.display_name ?? null,
         isHost,
         rejoinUrl: participantToken && !isHost ? `${origin}/r/${participantToken}` : null,
@@ -184,7 +187,34 @@ export function outingRoutes({ outings, menus, config, tunnel }) {
     });
   });
 
+  // --- My order (M4) -------------------------------------------------------------
+  // The participant is always the cookie's; nothing in the body says whose order it is.
+
+  const requireParticipant = (req, res, next) => {
+    if (req.who.participant) return next();
+    res.status(401).json({ error: 'not_joined', message: 'Join this outing first.' });
+  };
+
+  api.get('/outings/:publicId/my-order', requireParticipant, (req, res) => {
+    res.json(orders.myOrder(req.outing, req.who.participant));
+  });
+
+  api.put('/outings/:publicId/my-order', requireParticipant, (req, res) => {
+    const items = cleanOrderItems(req.body?.items);
+    const roundId = cleanRoundId(req.body?.roundId);
+    res.json(orders.submit(req.outing, req.who.participant, { roundId, items }));
+  });
+
   // --- Host-only endpoints (every one goes through requireHost) --------------
+
+  // Joined, or submitted (when, and how many pieces) for the current round.
+  function withStatus(outing, participants) {
+    const status = orders.submissionStatus(outing);
+    return participants.map((p) => {
+      const s = status.get(p.id);
+      return s ? { ...p, status: 'submitted', submittedAt: s.submittedAt, quantity: s.quantity } : p;
+    });
+  }
 
   const host = express.Router({ mergeParams: true });
   api.use('/outings/:publicId/host', requireHost, host);
@@ -192,7 +222,7 @@ export function outingRoutes({ outings, menus, config, tunnel }) {
   host.get('/', (req, res) => {
     res.json({
       outing: outingSummary(req.outing),
-      participants: outings.listParticipants(req.outing),
+      participants: withStatus(req.outing, outings.listParticipants(req.outing)),
     });
   });
 

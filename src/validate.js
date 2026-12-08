@@ -105,3 +105,34 @@ export function cleanMenuText(value) {
   if (typeof value !== 'string' || value.trim() === '') throw new ValidationError('menuText', 'Paste a menu.');
   return value;
 }
+
+// --- Orders (M4) -------------------------------------------------------------------
+
+export const MAX_QUANTITY = 99;
+
+/**
+ * A submitted order: [{ itemId, quantity }], each item once, quantity 1–99.
+ * Whether the items belong to this outing is checked by the order service.
+ */
+export function cleanOrderItems(value) {
+  if (!Array.isArray(value)) throw new ValidationError('items', 'Send the order as a list of items.');
+  if (value.length > 500) throw new ValidationError('items', 'That order has too many different items.');
+  const seen = new Set();
+  return value.map((entry) => {
+    const itemId = entry?.itemId;
+    const quantity = entry?.quantity;
+    if (!Number.isSafeInteger(itemId) || itemId < 1) throw new ValidationError('items', 'An item in the order is not valid.');
+    if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > MAX_QUANTITY) {
+      throw new ValidationError('items', `Each quantity must be between 1 and ${MAX_QUANTITY}.`);
+    }
+    if (seen.has(itemId)) throw new ValidationError('items', 'An item appears twice in the order.');
+    seen.add(itemId);
+    return { itemId, quantity };
+  });
+}
+
+export function cleanRoundId(value) {
+  if (value == null) return null;
+  if (!Number.isSafeInteger(value) || value < 1) throw new ValidationError('roundId', 'Round is not valid.');
+  return value;
+}

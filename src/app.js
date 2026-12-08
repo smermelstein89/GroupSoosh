@@ -2,6 +2,7 @@ import express from 'express';
 import { fileURLToPath } from 'node:url';
 import { createOutingService } from './services/outings.js';
 import { createMenuService } from './services/menus.js';
+import { createOrderService } from './services/orders.js';
 import { outingRoutes, apiErrorHandler } from './routes/outings.js';
 import { adminRoutes } from './routes/admin.js';
 import { createTunnelControl } from './tunnel.js';
@@ -28,8 +29,9 @@ export function createApp({ db, config, tunnel }) {
   const app = express();
   const menus = createMenuService(db);
   const outings = createOutingService(db, { menus });
+  const orders = createOrderService(db);
   tunnel ??= createTunnelControl({ unit: config.tunnelUnit, metricsUrl: config.tunnelMetricsUrl });
-  const routes = outingRoutes({ outings, menus, config, tunnel });
+  const routes = outingRoutes({ outings, menus, orders, config, tunnel });
 
   app.disable('x-powered-by');
   app.set('trust proxy', config.trustProxy);

@@ -279,3 +279,40 @@ a { color: var(--accent); }
 details > summary { cursor: pointer; min-height: 32px; }
 .restaurant + .restaurant { border-top: 1px solid var(--border); padding-top: 0.75rem; }
 .restaurant p { margin: 0; }
+
+/* --- Ordering (M4) ------------------------------------------------------------ */
+
+.stepper { flex: none; display: flex; align-items: center; gap: 0.25rem; align-self: center; }
+.stepper__add, .stepper__btn {
+  width: 44px; height: 44px; border-radius: 999px; border: 1px solid var(--border);
+  background: var(--surface); color: var(--accent); font: inherit; font-size: 1.5rem; line-height: 1; cursor: pointer;
+  display: grid; place-items: center; padding: 0;
+}
+.stepper__add { border-color: var(--accent); }
+.stepper--on .stepper__btn { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+.stepper button:disabled { opacity: 0.3; cursor: default; }
+.stepper__qty { min-width: 1.8rem; text-align: center; font-weight: 700; font-size: 1.1rem; font-variant-numeric: tabular-nums; }
+.menu-item--picked { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+
+body.has-bar { padding-bottom: 6.5rem; }
+.bar {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 10;
+  background: var(--surface); border-top: 1px solid var(--border);
+  padding: 0.75rem 1rem calc(0.75rem + env(safe-area-inset-bottom));
+  box-shadow: 0 -4px 16px rgb(0 0 0 / 0.08);
+}
+.bar__inner { max-width: 40rem; margin: 0 auto; display: flex; align-items: center; gap: 0.75rem; }
+.bar__text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.bar__count { font-weight: 700; font-size: 1.1rem; }
+.bar__status { color: var(--muted); font-size: 0.9rem; }
+.bar__status--ok { color: var(--ok); font-weight: 600; }
+.bar__status--warn { color: var(--accent); font-weight: 600; }
+.bar__status--bad { color: var(--bad); font-weight: 600; }
+.bar .button { flex: none; min-width: 8rem; }
+.button:disabled { opacity: 0.45; cursor: default; }
+
+.order-lines { list-style: none; margin: 0; padding: 0; }
+.order-line { display: flex; gap: 0.75rem; padding: 0.5rem 0; align-items: baseline; }
+.order-line + .order-line { border-top: 1px solid var(--border); }
+.order-line__qty { flex: none; min-width: 2.2rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.order-line__name { flex: 1; }

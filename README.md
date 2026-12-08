@@ -12,7 +12,8 @@ The plan, decisions and project log live in the GroupSoosh MVP Plan & Project Ha
 - Milestone 1 (online): Proxmox container setup, systemd services, Cloudflare Quick Tunnel, deploy script. See [deploy/DEPLOY.md](deploy/DEPLOY.md).
 - Milestone 2 (outings and joining): create an outing, room code, host link, Join screen, identity cookies, rejoin links, Share screen with QR.
 - Home network and admin: the app is also on the home network through Caddy; `/admin` (home network only, password in Caddy) turns the public tunnel on and off and manages saved restaurants. The Share screen offers both the public and the home links.
-- Milestone 3 (menus): paste-in menu import (spreadsheet copy, CSV, or one item per line), saved restaurant menus, menu snapshot into each outing, host menu editor (fix, add, reorder, sold out), Order screen with category tabs and search. Ordering itself is M4.
+- Milestone 3 (menus): paste-in menu import (spreadsheet copy, CSV, or one item per line), saved restaurant menus, menu snapshot into each outing, host menu editor (fix, add, reorder, sold out), Order screen with category tabs and search.
+- Milestone 4 (ordering): + / − on the Order screen, a private draft kept on the phone, Submit replaces the previous submission in one transaction, My order with an "unsubmitted changes" notice, submitted status on the host dashboard.
 
 ## Requirements
 
@@ -55,6 +56,7 @@ public/              Static files served as-is (no build step)
   share.html         Share (/o/:id/host/share): room code, invite link, QR
   css/app.css
   js/lib.js          DOM helper (textContent only), API client, "My outings" storage
+  js/draft.js        The private draft order in localStorage
   js/*.js            One script per page
 src/
   server.js          Entry point: config, database, HTTP server, clean shutdown
@@ -67,6 +69,7 @@ src/
   tunnel.js          Quick Tunnel status and start/stop via systemctl
   services/outings.js  Create, join, rejoin, participants (business rules, transactions)
   services/menus.js    Saved menus, snapshot into an outing, edits to the outing's copy
+  services/orders.js   Submitting an order (transactional replace), submission status
   routes/outings.js    API routes, host and rejoin links, cookie-to-identity middleware
   routes/menus.js      Menu preview, outing menu, host menu editing
   routes/admin.js      /admin: tunnel on/off, saved restaurants (home network only)
@@ -79,6 +82,7 @@ test/
   outings.test.js    M2: creating, joining, rejoin and host links, host-only access
   admin.test.js      Admin access rules, tunnel control, Share links
   menus.test.js      M3: import of the real 121-item menu, snapshot, editing, access
+  orders.test.js     M4: submit and replace, quantity limits, ownership, other outings' items, sold out
   fixtures/          The AYCE Sushi menu columns (no people's names or orders)
 ```
 

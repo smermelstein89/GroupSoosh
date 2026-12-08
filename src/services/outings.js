@@ -168,7 +168,7 @@ export function createOutingService(db, { menus }) {
         displayName: p.display_name,
         isHost: p.is_host === 1,
         joinedAt: p.joined_at,
-        // Submissions arrive in M4; until then everyone has only joined.
+        // The routes add 'submitted' from the order service.
         status: 'joined',
       }));
     },

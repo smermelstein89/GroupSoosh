@@ -1,4 +1,4 @@
-// Host dashboard: /o/:publicId/host. In M2: who has joined, sharing, and new rejoin links.
+// Host dashboard: /o/:publicId/host. Who has joined and submitted, sharing, and new rejoin links.
 // Totals, By person and version-based polling arrive in M5.
 
 import { h, render, api, ApiError, pathPart, copyField, pageMessage, timeAgo, rememberOuting } from './lib.js';
@@ -43,7 +43,9 @@ function participantRow(p) {
         p.isHost ? h('span', { class: 'chip' }, 'Host') : null,
         h('span', { class: 'muted small' }, ` · joined ${timeAgo(p.joinedAt)}`),
       ),
-      h('span', { class: 'chip chip--muted' }, p.status === 'joined' ? 'Joined' : p.status),
+      p.status === 'submitted'
+        ? h('span', { class: 'chip', title: `Submitted ${timeAgo(p.submittedAt)}` }, `✓ ${p.quantity} item${p.quantity === 1 ? '' : 's'}`)
+        : h('span', { class: 'chip chip--muted' }, 'Joined'),
     ),
     p.isHost
       ? null
@@ -98,7 +100,9 @@ async function refresh() {
   }
   const guests = participants.length - 1;
   shell.count.textContent =
-    guests === 0 ? 'Only you so far. Share the room code to invite the table.' : `${participants.length} people at the table.`;
+    guests === 0
+      ? 'Only you so far. Share the room code to invite the table.'
+      : `${participants.length} people at the table · ${participants.filter((p) => p.status === 'submitted').length} of ${participants.length} submitted.`;
   render(shell.list, participants.map(participantRow));
 }
 
