@@ -34,7 +34,7 @@ export function createOutingService(db, { menus }) {
     ),
     insertRound: db.prepare('INSERT INTO rounds (outing_id, number) VALUES (?, 1)'),
     insertParticipant: db.prepare(
-      'INSERT INTO participants (outing_id, display_name, token_hash, is_host) VALUES (?, ?, ?, ?)',
+      'INSERT INTO participants (outing_id, display_name, token_hash, is_host, added_by_host) VALUES (?, ?, ?, ?, ?)',
     ),
     outingByPublicId: db.prepare('SELECT * FROM outings WHERE public_id = ?'),
     outingById: db.prepare('SELECT * FROM outings WHERE id = ?'),
@@ -47,7 +47,7 @@ export function createOutingService(db, { menus }) {
       'SELECT * FROM participants WHERE id = ? AND outing_id = ? AND removed_at IS NULL',
     ),
     participants: db.prepare(
-      `SELECT id, display_name, is_host, joined_at FROM participants
+      `SELECT id, display_name, is_host, added_by_host, joined_at FROM participants
        WHERE outing_id = ? AND removed_at IS NULL ORDER BY is_host DESC, joined_at, id`,
     ),
     setParticipantHash: db.prepare('UPDATE participants SET token_hash = ? WHERE id = ? AND outing_id = ?'),
@@ -83,9 +83,35 @@ export function createOutingService(db, { menus }) {
     menus.snapshot(outingId, menuId);
     q.insertRound.run(outingId);
     // Decision D2: the host is also a participant who orders.
-    q.insertParticipant.run(outingId, hostName, hashToken(hostParticipantToken(hostToken)), 1);
+    q.insertParticipant.run(outingId, hostName, hashToken(hostParticipantToken(hostToken)), 1, 0);
     return outingId;
   });
+
+  function addParticipant(outing, displayName, { addedByHost }) {
+    if (outing.status !== 'active') {
+      throw new ServiceError(409, 'outing_closed', 'This outing has finished.');
+    }
+    const token = newToken();
+    try {
+      const participantId = db.transaction(() => {
+        const id = q.insertParticipant.run(outing.id, displayName, hashToken(token), 0, addedByHost ? 1 : 0).lastInsertRowid;
+        q.bumpVersion.run(outing.id);
+        return Number(id);
+      })();
+      return { participantId, token };
+    } catch (err) {
+      if (isUniqueViolation(err, 'display_name')) {
+        throw new ServiceError(
+          409,
+          'name_taken',
+          addedByHost
+            ? 'Someone here already has that name. Add a last initial to tell them apart.'
+            : 'Someone here already has that name. Rejoining? Use your rejoin link or ask the host.',
+        );
+      }
+      throw err;
+    }
+  }
 
   return {
     /**
@@ -139,27 +165,24 @@ export function createOutingService(db, { menus }) {
 
     /** Adds a participant. Exact duplicate names (ignoring case) are refused (decision D3). */
     join(outing, displayName) {
-      if (outing.status !== 'active') {
-        throw new ServiceError(409, 'outing_closed', 'This outing has finished.');
-      }
-      const token = newToken();
-      try {
-        const participantId = db.transaction(() => {
-          const id = q.insertParticipant.run(outing.id, displayName, hashToken(token), 0).lastInsertRowid;
-          q.bumpVersion.run(outing.id);
-          return Number(id);
-        })();
-        return { participantId, token };
-      } catch (err) {
-        if (isUniqueViolation(err, 'display_name')) {
-          throw new ServiceError(
-            409,
-            'name_taken',
-            'Someone here already has that name. Rejoining? Use your rejoin link or ask the host.',
-          );
-        }
-        throw err;
-      }
+      return addParticipant(outing, displayName, { addedByHost: false });
+    },
+
+    /**
+     * The host adds someone without a phone (M5) and orders for them. They get
+     * a token like anyone else, but it is never shown: if they later want to
+     * order themselves, the host makes them a rejoin link.
+     */
+    addWithoutPhone(outing, displayName) {
+      const { participantId } = addParticipant(outing, displayName, { addedByHost: true });
+      return { participantId, displayName };
+    },
+
+    /** A current participant of this outing, or a 404. */
+    participantInOuting(outing, participantId) {
+      const p = Number.isSafeInteger(participantId) ? q.participantInOuting.get(participantId, outing.id) : null;
+      if (!p) throw new ServiceError(404, 'not_found', 'That person is not in this outing.');
+      return p;
     },
 
     listParticipants(outing) {
@@ -167,6 +190,7 @@ export function createOutingService(db, { menus }) {
         id: p.id,
         displayName: p.display_name,
         isHost: p.is_host === 1,
+        addedByHost: p.added_by_host === 1,
         joinedAt: p.joined_at,
         // The routes add 'submitted' from the order service.
         status: 'joined',

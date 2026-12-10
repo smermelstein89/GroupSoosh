@@ -15,6 +15,7 @@ The plan, decisions and project log live in the GroupSoosh MVP Plan & Project Ha
 - Milestone 3 (menus): paste-in menu import (spreadsheet copy, CSV, or one item per line), saved restaurant menus, menu snapshot into each outing, host menu editor (fix, add, reorder, sold out), Order screen with category tabs and search.
 - Security (ahead of M7): creating outings on the public address needs the host passcode (set on /admin; stored as a salted scrypt hash; phones remember it for 30 days; open on the home network). Strict per-IP rate limits on room-code guesses, wrong passcodes, bad links, creating outings, and per-person submits.
 - Milestone 4 (ordering): + / − on the Order screen, a private draft kept on the phone, Submit replaces the previous submission in one transaction, My order with an "unsubmitted changes" notice, submitted status on the host dashboard.
+- Milestone 5 (host view): the combined sheet on the host dashboard, as Totals (tap a row to see who ordered it) or By person (item column pinned, people scroll sideways), with items nobody ordered hidden unless asked for. Everyone at the table can see the same sheet at `/o/:id/table` (submitted orders only). Polling sends `?since=<version>` and gets 304 when nothing changed: the host every 4 s, everyone else every 15 s. The host can add someone without a phone and order for them, and change anyone's order at `/o/:id/host/order/:participantId`; that person sees "The host changed your order" until they submit again. Migration 003 adds `orders.edited_by_host_at`.
 
 ## Requirements
 

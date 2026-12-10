@@ -27,16 +27,38 @@ export function createOrderService(db) {
     ),
     outingItem: db.prepare('SELECT id, name, is_available FROM outing_items WHERE id = ? AND outing_id = ?'),
     insertOrder: db.prepare(
-      'INSERT INTO orders (outing_id, round_id, participant_id, submitted_at) VALUES (?, ?, ?, ?)',
+      'INSERT INTO orders (outing_id, round_id, participant_id, submitted_at, edited_by_host_at) VALUES (?, ?, ?, ?, ?)',
     ),
     reviseOrder: db.prepare(
-      'UPDATE orders SET revision = revision + 1, submitted_at = ? WHERE id = ? AND outing_id = ?',
+      'UPDATE orders SET revision = revision + 1, submitted_at = ?, edited_by_host_at = ? WHERE id = ? AND outing_id = ?',
     ),
     clearItems: db.prepare('DELETE FROM order_items WHERE order_id = ? AND outing_id = ?'),
     insertItem: db.prepare(
       'INSERT INTO order_items (order_id, outing_id, outing_item_id, quantity) VALUES (?, ?, ?, ?)',
     ),
     bumpVersion: db.prepare('UPDATE outings SET version = version + 1 WHERE id = ?'),
+    // M5: everything the combined sheet needs, for one round.
+    sheetPeople: db.prepare(
+      `SELECT p.id, p.display_name, p.is_host, p.added_by_host, p.joined_at,
+              o.submitted_at, o.revision, o.edited_by_host_at
+         FROM participants p
+         LEFT JOIN orders o ON o.participant_id = p.id AND o.outing_id = p.outing_id AND o.round_id = ?
+        WHERE p.outing_id = ? AND p.removed_at IS NULL
+        ORDER BY p.is_host DESC, p.joined_at, p.id`,
+    ),
+    sheetItems: db.prepare(
+      `SELECT it.id, it.item_number, it.name, it.portion, it.is_available, oc.id AS category_id, oc.name AS category
+         FROM outing_items it JOIN outing_categories oc ON oc.id = it.outing_category_id AND oc.outing_id = it.outing_id
+        WHERE it.outing_id = ?
+        ORDER BY oc.sort_order, oc.id, it.sort_order, it.id`,
+    ),
+    sheetLines: db.prepare(
+      `SELECT o.participant_id, oi.outing_item_id, oi.quantity
+         FROM order_items oi
+         JOIN orders o ON o.id = oi.order_id AND o.outing_id = oi.outing_id
+         JOIN participants p ON p.id = o.participant_id AND p.outing_id = o.outing_id AND p.removed_at IS NULL
+        WHERE o.round_id = ? AND o.outing_id = ?`,
+    ),
     roundStatus: db.prepare(
       `SELECT o.participant_id, o.submitted_at, o.revision,
               coalesce((SELECT sum(quantity) FROM order_items WHERE order_id = o.id AND outing_id = o.outing_id), 0) AS quantity
@@ -51,6 +73,7 @@ export function createOrderService(db) {
     return {
       revision: order.revision,
       submittedAt: order.submitted_at,
+      editedByHostAt: order.edited_by_host_at ?? null,
       items: q.orderItems.all(order.id, order.outing_id).map((r) => ({ itemId: r.outing_item_id, quantity: r.quantity })),
     };
   }
@@ -73,8 +96,11 @@ export function createOrderService(db) {
      * Replaces this participant's order for the open round with `items`
      * ([{ itemId, quantity }], already validated for shape). An empty list
      * means "nothing this round".
+     *
+     * byHost: the host is changing someone else's order (M5). The same rules
+     * apply; the order is marked so its owner is told.
      */
-    submit(outing, participant, { roundId, items }) {
+    submit(outing, participant, { roundId, items, byHost = false }) {
       return db.transaction(() => {
         if (outing.status !== 'active') {
           throw new ServiceError(409, 'outing_closed', 'This outing has finished.');
@@ -107,19 +133,84 @@ export function createOrderService(db) {
         }
 
         const at = now();
+        const editedByHostAt = byHost ? at : null;
         let orderId;
         if (existing) {
           orderId = existing.id;
           q.clearItems.run(orderId, outing.id);
-          q.reviseOrder.run(at, orderId, outing.id);
+          q.reviseOrder.run(at, editedByHostAt, orderId, outing.id);
         } else {
-          orderId = Number(q.insertOrder.run(outing.id, round.id, participant.id, at).lastInsertRowid);
+          orderId = Number(q.insertOrder.run(outing.id, round.id, participant.id, at, editedByHostAt).lastInsertRowid);
         }
         for (const { itemId, quantity } of items) q.insertItem.run(orderId, outing.id, itemId, quantity);
         q.bumpVersion.run(outing.id);
 
         return { round: roundOut(round), order: orderOut(q.order.get(round.id, participant.id, outing.id)) };
       })();
+    },
+
+    /**
+     * The combined sheet for the current round (M5): every person with their
+     * status, and every menu item in menu order with its total and who ordered
+     * it. Only submitted orders count; drafts never reach the server. Items
+     * nobody ordered are included (total 0) so the page can show or hide them.
+     */
+    sheet(outing) {
+      const round = q.currentRound.get(outing.id) ?? null;
+      const lines = round ? q.sheetLines.all(round.id, outing.id) : [];
+
+      const byItem = new Map();
+      const byPerson = new Map();
+      for (const l of lines) {
+        if (!byItem.has(l.outing_item_id)) byItem.set(l.outing_item_id, {});
+        byItem.get(l.outing_item_id)[l.participant_id] = l.quantity;
+        byPerson.set(l.participant_id, (byPerson.get(l.participant_id) ?? 0) + l.quantity);
+      }
+
+      const people = q.sheetPeople.all(round?.id ?? null, outing.id).map((p) => ({
+        id: p.id,
+        displayName: p.display_name,
+        isHost: p.is_host === 1,
+        addedByHost: p.added_by_host === 1,
+        joinedAt: p.joined_at,
+        status: p.submitted_at ? 'submitted' : 'joined',
+        submittedAt: p.submitted_at ?? null,
+        editedByHostAt: p.edited_by_host_at ?? null,
+        quantity: byPerson.get(p.id) ?? 0,
+      }));
+
+      let quantity = 0;
+      let ordered = 0;
+      const items = q.sheetItems.all(outing.id).map((it) => {
+        const by = byItem.get(it.id) ?? {};
+        const total = Object.values(by).reduce((n, x) => n + x, 0);
+        quantity += total;
+        if (total > 0) ordered += 1;
+        return {
+          id: it.id,
+          categoryId: it.category_id,
+          category: it.category,
+          itemNumber: it.item_number,
+          name: it.name,
+          portion: it.portion,
+          isAvailable: it.is_available === 1,
+          total,
+          by,
+        };
+      });
+
+      return {
+        version: outing.version,
+        round: round ? roundOut(round) : null,
+        people,
+        items,
+        summary: {
+          quantity,
+          orderedItems: ordered,
+          people: people.length,
+          submitted: people.filter((p) => p.status === 'submitted').length,
+        },
+      };
     },
 
     /** participantId -> { submittedAt, quantity } for the current round. */

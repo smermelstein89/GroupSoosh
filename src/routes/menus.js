@@ -39,13 +39,15 @@ function idParam(value) {
   return id;
 }
 
-export function registerMenuRoutes({ api, host, requireMember, menus, limiter, clientIp }) {
+export function registerMenuRoutes({ api, host, requireMember, menus, limiter, clientIp, notModified }) {
   api.post('/menu/preview', (req, res) => {
     limiter.hit('menuPreview', clientIp(req));
     res.json(summarise(parseMenuText(cleanMenuText(req.body?.menuText))));
   });
 
+  // ?since=<version>: 304 when nothing in the outing changed (M5 polling).
   api.get('/outings/:publicId/menu', requireMember, (req, res) => {
+    if (notModified(req, res)) return;
     res.json(menus.outingMenu(req.outing));
   });
 

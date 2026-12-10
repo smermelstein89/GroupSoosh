@@ -67,6 +67,23 @@ const outingSummary = (o) => ({
   version: o.version,
 });
 
+/**
+ * Polling (M5): the page sends ?since=<the version it has>. When the outing
+ * hasn't changed since, answer 304 with no body, which makes polling nearly
+ * free. Every change to an outing (join, submit, menu edit) bumps its version.
+ */
+export function notModified(req, res) {
+  const since = Number(req.query.since);
+  if (req.query.since == null || !Number.isSafeInteger(since) || since !== req.outing.version) return false;
+  res.status(304).end();
+  return true;
+}
+
+const personId = (value) => {
+  const id = Number(value);
+  return Number.isSafeInteger(id) && id > 0 ? id : NaN;
+};
+
 const CREATOR_COOKIE = 'gs_creator';
 
 /** The TCP peer, ignoring forwarded headers (which a visitor could fake). */
@@ -256,6 +273,15 @@ export function outingRoutes({ outings, menus, orders, access, limiter, config, 
     res.json(orders.submit(req.outing, req.who.participant, { roundId, items }));
   });
 
+  // --- The table's combined sheet (M5) ------------------------------------------
+  // Everyone at the table can see it (owner's decision at M5): submitted
+  // orders only, never drafts. The host polls every 4 s, others every 15 s.
+
+  api.get('/outings/:publicId/sheet', requireMember, (req, res) => {
+    if (notModified(req, res)) return;
+    res.json({ ...orders.sheet(req.outing), meId: req.who.participant?.id ?? null, isHost: req.who.isHost });
+  });
+
   // --- Host-only endpoints (every one goes through requireHost) --------------
 
   // Joined, or submitted (when, and how many pieces) for the current round.
@@ -323,6 +349,33 @@ export function outingRoutes({ outings, menus, orders, access, limiter, config, 
     res.type('image/svg+xml').set('Cache-Control', 'no-store').send(svg);
   });
 
+  // --- People without a phone, and changing someone's order (M5) --------------------
+
+  host.post('/participants', (req, res) => {
+    limiter.hit('newParticipant', clientIp(req));
+    const displayName = cleanDisplayName(req.body?.displayName);
+    const added = outings.addWithoutPhone(req.outing, displayName);
+    res.status(201).json({ id: added.participantId, displayName: added.displayName });
+  });
+
+  host.get('/participants/:participantId/order', (req, res) => {
+    const p = outings.participantInOuting(req.outing, personId(req.params.participantId));
+    res.json({
+      person: { id: p.id, displayName: p.display_name, isHost: p.is_host === 1, addedByHost: p.added_by_host === 1 },
+      ...orders.myOrder(req.outing, p),
+    });
+  });
+
+  // The person comes from the path, checked against this outing; the host from the cookie.
+  host.put('/participants/:participantId/order', (req, res) => {
+    const p = outings.participantInOuting(req.outing, personId(req.params.participantId));
+    limiter.hit('submit', `p${p.id}`);
+    const items = cleanOrderItems(req.body?.items);
+    const roundId = cleanRoundId(req.body?.roundId);
+    const byHost = p.id !== req.who.participant?.id;
+    res.json(orders.submit(req.outing, p, { roundId, items, byHost }));
+  });
+
   host.post('/participants/:participantId/rejoin-link', (req, res) => {
     const participantId = Number(req.params.participantId);
     if (!Number.isSafeInteger(participantId) || participantId < 1) {
@@ -332,7 +385,7 @@ export function outingRoutes({ outings, menus, orders, access, limiter, config, 
     res.json({ displayName, rejoinUrl: `${publicOrigin(req, config)}/r/${token}` });
   });
 
-  registerMenuRoutes({ api, host, requireMember, menus, limiter, clientIp });
+  registerMenuRoutes({ api, host, requireMember, menus, limiter, clientIp, notModified });
 
   // --- Link redirects ---------------------------------------------------------
 

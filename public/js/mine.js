@@ -38,6 +38,7 @@ function orderCard(publicId, menu, mine, participantId) {
     { class: 'card stack' },
     h('div', { class: 'row row--between' }, h('h2', {}, round.number > 1 ? `Round ${round.number}` : 'Submitted'), h('span', { class: 'chip' }, `${totalQuantity(submitted)} items`)),
     h('p', { class: 'muted small' }, `Submitted at ${clock(order.submittedAt)}${order.revision > 1 ? ` · changed ${order.revision - 1} time${order.revision > 2 ? 's' : ''}` : ''}`),
+    order.editedByHostAt ? h('p', { class: 'alert alert--warn' }, `The host changed your order at ${clock(order.editedByHostAt)}. Submit again if it’s not right.`) : null,
     order.items.length ? h('ul', { class: 'order-lines' }, lines) : h('p', {}, 'You submitted an empty order: nothing for you this round.'),
     notice,
     lockedNote,
@@ -84,6 +85,7 @@ async function start() {
     h('p', {}, h('a', { class: 'back', href: `/o/${outing.publicId}` }, `← ${outing.name}`)),
     h('h1', {}, 'My order'),
     orderCard(outing.publicId, menu, mine, me.participantId),
+    h('a', { class: 'button button--block button--secondary', href: `/o/${outing.publicId}/table` }, 'See the table’s order'),
     linkCard,
   );
 }

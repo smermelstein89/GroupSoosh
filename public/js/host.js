@@ -1,35 +1,51 @@
-// Host dashboard: /o/:publicId/host. Who has joined and submitted, sharing, and new rejoin links.
-// Totals, By person and version-based polling arrive in M5.
+// Host dashboard: /o/:publicId/host.
+//   M2: who has joined, sharing, new rejoin links.
+//   M5: the combined sheet (Totals / By person, hide zeros), polling every 4 s
+//       with ?since=<version> (304 when nothing changed), adding someone
+//       without a phone, and changing anyone's order.
 
-import { h, render, api, ApiError, pathPart, copyField, pageMessage, timeAgo, rememberOuting } from './lib.js';
+import { h, render, api, ApiError, pathPart, copyField, pageMessage, timeAgo, rememberOuting, errorBox } from './lib.js';
+import { createSheetView } from './sheet-view.js';
 
 const main = document.getElementById('main');
 const publicId = pathPart('/o/');
-const REFRESH_MS = 10_000;
+const base = `/api/outings/${encodeURIComponent(publicId)}`;
+const POLL_MS = 4_000; // plan, section 2: the host dashboard polls every 4 s
 
 // Rejoin links the host just made, kept on screen across refreshes: participant id -> url.
 const issuedLinks = new Map();
-let shell;
+let sheet = null; // the last sheet the server sent
+let ui = null;
 
-async function rejoinLink(participant) {
-  const ok = confirm(
-    `Make a new rejoin link for ${participant.displayName}? Their current link and phone stop working until they open the new one.`,
-  );
+async function rejoinLink(person) {
+  const ok = person.addedByHost
+    ? confirm(`Make a link so ${person.displayName} can order on their own phone?`)
+    : confirm(`Make a new rejoin link for ${person.displayName}? Their current link and phone stop working until they open the new one.`);
   if (!ok) return;
   try {
-    const res = await api(
-      `/api/outings/${encodeURIComponent(publicId)}/host/participants/${participant.id}/rejoin-link`,
-      { method: 'POST' },
-    );
-    issuedLinks.set(participant.id, res.rejoinUrl);
-    refresh();
+    const res = await api(`${base}/host/participants/${person.id}/rejoin-link`, { method: 'POST' });
+    issuedLinks.set(person.id, res.rejoinUrl);
+    drawPeople();
   } catch (err) {
     alert(err.message);
   }
 }
 
-function participantRow(p) {
+const orderHref = (p) => (p.id === sheet.meId ? `/o/${publicId}` : `/o/${publicId}/host/order/${p.id}`);
+
+function statusChip(p) {
+  if (p.status !== 'submitted') return h('span', { class: 'chip chip--muted' }, p.addedByHost ? 'No order yet' : 'Joined');
+  return h('span', { class: 'chip', title: `Submitted ${timeAgo(p.submittedAt)}` }, `✓ ${p.quantity} item${p.quantity === 1 ? '' : 's'}`);
+}
+
+function personRow(p) {
   const issued = issuedLinks.get(p.id);
+  const detail = [
+    p.addedByHost ? 'no phone, you order for them' : `joined ${timeAgo(p.joinedAt)}`,
+    p.status === 'submitted' ? `submitted ${timeAgo(p.submittedAt)}` : null,
+    p.editedByHostAt && p.id !== sheet.meId && !p.addedByHost ? 'changed by you' : null,
+  ].filter(Boolean);
+  const canEdit = sheet.round?.status === 'open';
   return h(
     'li',
     { class: 'list__item list__item--stack' },
@@ -41,72 +57,131 @@ function participantRow(p) {
         {},
         h('span', { class: 'list__title' }, p.displayName),
         p.isHost ? h('span', { class: 'chip' }, 'Host') : null,
-        h('span', { class: 'muted small' }, ` · joined ${timeAgo(p.joinedAt)}`),
+        h('p', { class: 'muted small' }, detail.join(' · ')),
       ),
-      p.status === 'submitted'
-        ? h('span', { class: 'chip', title: `Submitted ${timeAgo(p.submittedAt)}` }, `✓ ${p.quantity} item${p.quantity === 1 ? '' : 's'}`)
-        : h('span', { class: 'chip chip--muted' }, 'Joined'),
+      statusChip(p),
     ),
-    p.isHost
-      ? null
-      : issued
-        ? h('div', { class: 'stack' }, h('p', { class: 'small' }, `Send this to ${p.displayName}:`), copyField(issued))
-        : h(
-            'button',
-            { class: 'link-button small', type: 'button', onclick: () => rejoinLink(p) },
-            'New rejoin link',
-          ),
+    h(
+      'div',
+      { class: 'row' },
+      canEdit
+        ? h('a', { class: 'link-button small', href: orderHref(p) }, p.id === sheet.meId ? 'My order' : p.status === 'submitted' ? 'Change order' : 'Order for them')
+        : null,
+      p.isHost || issued
+        ? null
+        : h('button', { class: 'link-button small', type: 'button', onclick: () => rejoinLink(p) }, p.addedByHost ? 'Give them a link' : 'New rejoin link'),
+    ),
+    issued ? h('div', { class: 'stack' }, h('p', { class: 'small' }, `Send this to ${p.displayName}:`), copyField(issued)) : null,
   );
 }
 
-async function refresh() {
+function drawPeople() {
+  if (!sheet) return;
+  const { people, summary } = sheet;
+  ui.count.textContent =
+    people.length === 1
+      ? 'Only you so far. Share the room code to invite the table.'
+      : `${summary.submitted} of ${people.length} submitted`;
+  ui.count.className = `status${summary.submitted === people.length ? ' status--ok' : ''}`;
+  render(ui.people, people.map(personRow));
+}
+
+function addPersonForm() {
+  const input = h('input', { class: 'input', name: 'displayName', maxlength: '30', autocomplete: 'off', placeholder: 'Their name', 'aria-label': 'Name of someone without a phone' });
+  const error = h('div');
+  const button = h('button', { class: 'button button--small', type: 'submit' }, 'Add');
+  return h(
+    'details',
+    { class: 'card' },
+    h('summary', { class: 'strong' }, 'Add someone without a phone'),
+    h(
+      'form',
+      {
+        class: 'stack',
+        onsubmit: async (e) => {
+          e.preventDefault();
+          button.disabled = true;
+          render(error);
+          try {
+            const res = await api(`${base}/host/participants`, { method: 'POST', body: { displayName: input.value } });
+            location.href = `/o/${publicId}/host/order/${res.id}`;
+          } catch (err) {
+            render(error, errorBox(err.message));
+            button.disabled = false;
+          }
+        },
+      },
+      h('p', { class: 'muted small' }, 'They get their own row on the sheet, and you fill in their order.'),
+      h('div', { class: 'row row--nowrap' }, input, button),
+      error,
+    ),
+  );
+}
+
+function buildShell(outing) {
+  document.title = `Host · ${outing.name} · GroupSoosh`;
+  rememberOuting({ publicId: outing.publicId, name: outing.name, restaurantName: outing.restaurantName, role: 'host' });
+  ui = {
+    count: h('p', { class: 'status', 'aria-live': 'polite' }),
+    people: h('ul', { class: 'list' }),
+    sheet: createSheetView(),
+    offline: h('p', { class: 'alert alert--warn', hidden: true }, 'Can’t reach the server. Showing the last numbers; retrying…'),
+  };
+  render(
+    main,
+    h('p', {}, h('a', { class: 'back', href: '/' }, '← GroupSoosh')),
+    h('p', { class: 'eyebrow' }, `Room ${outing.roomCode}`),
+    h('h1', {}, outing.name),
+    h('p', { class: 'muted' }, outing.restaurantName),
+    h(
+      'nav',
+      { class: 'row' },
+      h('a', { class: 'button', href: `/o/${outing.publicId}/host/share` }, 'Share / QR'),
+      h('a', { class: 'button button--secondary', href: `/o/${outing.publicId}/host/menu` }, 'Edit menu'),
+      h('a', { class: 'button button--secondary', href: `/o/${outing.publicId}` }, 'My order'),
+    ),
+    ui.offline,
+    ui.count,
+    h('section', { class: 'stack' }, h('h2', {}, 'Order sheet'), ui.sheet.el),
+    h('section', { class: 'stack' }, h('h2', {}, 'People'), ui.people, addPersonForm()),
+  );
+}
+
+async function poll() {
+  try {
+    const next = await api(`${base}/sheet${sheet ? `?since=${sheet.version}` : ''}`);
+    ui.offline.hidden = true;
+    if (next) {
+      sheet = next;
+      ui.sheet.update(sheet);
+    }
+  } catch {
+    ui.offline.hidden = false;
+  }
+  drawPeople(); // also keeps "joined 3 min ago" current
+}
+
+async function start() {
   let dash;
   try {
-    dash = await api(`/api/outings/${encodeURIComponent(publicId)}/host`);
+    dash = await api(`${base}/host`);
   } catch (err) {
-    if (shell) return; // Keep showing the last good view; the next refresh may work.
     if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
-      return pageMessage(main, 'Host only', 'Open your host link on this phone to manage this outing.', {
-        href: '/',
-        label: 'Home',
-      });
+      return pageMessage(main, 'Host only', 'Open your host link on this phone to manage this outing.', { href: '/', label: 'Home' });
     }
     if (err instanceof ApiError && err.status === 404) {
       return pageMessage(main, 'Outing not found', 'This link doesn’t match any outing.', { href: '/', label: 'Home' });
     }
     return pageMessage(main, 'Something went wrong', err.message, { href: location.pathname, label: 'Try again' });
   }
-
-  const { outing, participants } = dash;
-  if (!shell) {
-    document.title = `Host · ${outing.name} · GroupSoosh`;
-    rememberOuting({ publicId: outing.publicId, name: outing.name, restaurantName: outing.restaurantName, role: 'host' });
-    shell = { list: h('ul', { class: 'list' }), count: h('p', { class: 'muted' }) };
-    render(
-      main,
-      h('p', {}, h('a', { class: 'back', href: '/' }, '← GroupSoosh')),
-      h('p', { class: 'eyebrow' }, `Room ${outing.roomCode}`),
-      h('h1', {}, outing.name),
-      h('p', { class: 'muted' }, outing.restaurantName),
-      h(
-        'nav',
-        { class: 'row' },
-        h('a', { class: 'button', href: `/o/${outing.publicId}/host/share` }, 'Share / QR'),
-        h('a', { class: 'button button--secondary', href: `/o/${outing.publicId}/host/menu` }, 'Edit menu'),
-        h('a', { class: 'button button--secondary', href: `/o/${outing.publicId}` }, 'My order'),
-      ),
-      h('section', { class: 'stack' }, h('h2', {}, 'People'), shell.count, shell.list),
-    );
-  }
-  const guests = participants.length - 1;
-  shell.count.textContent =
-    guests === 0
-      ? 'Only you so far. Share the room code to invite the table.'
-      : `${participants.length} people at the table · ${participants.filter((p) => p.status === 'submitted').length} of ${participants.length} submitted.`;
-  render(shell.list, participants.map(participantRow));
+  buildShell(dash.outing);
+  await poll();
+  setInterval(() => {
+    if (document.visibilityState === 'visible') poll();
+  }, POLL_MS);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') poll();
+  });
 }
 
-refresh();
-setInterval(() => {
-  if (document.visibilityState === 'visible') refresh();
-}, REFRESH_MS);
+start();

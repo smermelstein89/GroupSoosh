@@ -35,7 +35,10 @@ export class ApiError extends Error {
   }
 }
 
-/** Calls the JSON API. Throws ApiError with the server's message on failure. */
+/**
+ * Calls the JSON API. Throws ApiError with the server's message on failure.
+ * Returns null for 304 Not Modified (polling with ?since=<version>: nothing changed).
+ */
 export async function api(path, { method = 'GET', body } = {}) {
   const opts = { method, headers: {}, cache: 'no-store' };
   if (body !== undefined || method !== 'GET') {
@@ -48,6 +51,7 @@ export async function api(path, { method = 'GET', body } = {}) {
   } catch {
     throw new ApiError(0, { message: "Can't reach the server. Check your connection and try again." });
   }
+  if (res.status === 304) return null;
   const data = res.headers.get('content-type')?.includes('application/json') ? await res.json() : null;
   if (!res.ok) throw new ApiError(res.status, data);
   return data;

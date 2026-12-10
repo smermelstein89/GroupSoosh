@@ -1,13 +1,23 @@
 // Order: /o/:publicId. Browse the menu (M3), build a private draft with + / −
 // and submit it (M4). The draft stays on this phone until Submit.
+//
+// The same page at /o/:publicId/host/order/:participantId is the host ordering
+// for someone else (M5): a person without a phone, or a change to anyone's
+// order. It talks to the host endpoints and keeps its own draft.
 
-import { h, render, api, ApiError, pathPart } from './lib.js';
+import { h, render, api, ApiError, pathPart, pageMessage } from './lib.js';
 import { loadMembership } from './outing.js';
 import { loadDraft, saveDraft, clearDraft, fromOrder, sameOrder, totalQuantity } from './draft.js';
 
 const main = document.getElementById('main');
 const publicId = pathPart('/o/');
 const MAX = 99;
+const forMatch = location.pathname.match(/\/host\/order\/(\d+)\/?$/);
+const forId = forMatch ? Number(forMatch[1]) : null; // ordering for this person (host only)
+const base = `/api/outings/${encodeURIComponent(publicId)}`;
+const orderUrl = forId ? `${base}/host/participants/${forId}/order` : `${base}/my-order`;
+// Drafts are per person and per phone; the host's draft for someone else is kept apart.
+const draftOwner = () => (forId ? `for${forId}` : state.me.participantId);
 
 /** Lower-case, accents removed: "Jalapeño" matches "jalapeno". */
 const fold = (s) => (s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
@@ -37,8 +47,8 @@ const dirty = () => !sameOrder(state.draft, submittedMap());
 function persist() {
   if (!state.round) return;
   // A draft equal to the submission needs no saving: it's rebuilt from the server.
-  if (dirty()) saveDraft(publicId, state.me.participantId, state.round.id, state.draft);
-  else clearDraft(publicId, state.me.participantId, state.round.id);
+  if (dirty()) saveDraft(publicId, draftOwner(), state.round.id, state.draft);
+  else clearDraft(publicId, draftOwner(), state.round.id);
 }
 
 function setQuantity(item, quantity) {
@@ -153,11 +163,11 @@ async function submitOrder() {
   renderList();
   try {
     const items = [...state.draft].map(([itemId, quantity]) => ({ itemId, quantity }));
-    const res = await api(`/api/outings/${encodeURIComponent(publicId)}/my-order`, {
+    const res = await api(orderUrl, {
       method: 'PUT',
       body: { roundId: state.round.id, items },
     });
-    clearDraft(publicId, state.me.participantId, state.round.id);
+    clearDraft(publicId, draftOwner(), state.round.id);
     state.round = res.round;
     state.submitted = res.order;
     state.draft = fromOrder(res.order);
@@ -247,22 +257,40 @@ function show() {
 function adoptRound(mine) {
   state.round = mine.round;
   state.submitted = mine.order;
-  state.draft = (state.round && loadDraft(publicId, state.me.participantId, state.round.id)) ?? fromOrder(mine.order);
+  state.draft = (state.round && loadDraft(publicId, draftOwner(), state.round.id)) ?? fromOrder(mine.order);
   // Items the host deleted can't be submitted; drop them from the draft.
   const onMenu = new Set(state.menu.categories.flatMap((c) => c.items.map((i) => i.id)));
   for (const id of state.draft.keys()) if (!onMenu.has(id)) state.draft.delete(id);
 }
 
+/** The host changed this person's submitted order from the dashboard (M5). */
+function hostChangeNotice(order) {
+  if (forId || !order?.editedByHostAt) return null;
+  return { kind: 'warn', text: `The host changed your order at ${clock(order.editedByHostAt)}` };
+}
+
 async function refreshAll({ force = false } = {}) {
-  const [menu, mine] = await Promise.all([
-    api(`/api/outings/${encodeURIComponent(publicId)}/menu`),
-    api(`/api/outings/${encodeURIComponent(publicId)}/my-order`),
-  ]);
+  // ?since: the server answers 304 (null here) when nothing in the outing changed.
+  const menu = await api(`${base}/menu${force || !state.menu ? '' : `?since=${state.menu.version}`}`);
+  if (!menu) return;
+  const mine = await api(orderUrl);
   const menuChanged = force || menu.version !== state.menu?.version;
   const roundChanged = mine.round?.id !== state.round?.id || mine.round?.status !== state.round?.status;
   state.menu = menu;
   if (roundChanged) adoptRound(mine);
-  else state.submitted = mine.order;
+  else if ((mine.order?.revision ?? 0) !== (state.submitted?.revision ?? 0)) {
+    // The submission changed somewhere else (the host, or this person on another
+    // phone). A draft with no unsent edits follows it; unsent edits are kept.
+    const hadEdits = dirty();
+    state.submitted = mine.order;
+    if (!hadEdits) {
+      state.draft = fromOrder(mine.order);
+      clearDraft(publicId, draftOwner(), state.round.id);
+    }
+    state.message = hostChangeNotice(mine.order) ?? state.message;
+    renderList();
+    renderBar();
+  } else state.submitted = mine.order;
   if (!menuChanged && !roundChanged) return;
   if (document.activeElement?.type === 'search' && !roundChanged) {
     renderList();
@@ -275,25 +303,42 @@ async function start() {
   if (!data) return;
   const { outing, me } = data;
   state.me = me;
-  const [menu, mine] = await Promise.all([
-    api(`/api/outings/${encodeURIComponent(publicId)}/menu`),
-    api(`/api/outings/${encodeURIComponent(publicId)}/my-order`),
-  ]);
+  if (forId) {
+    if (!me.isHost) {
+      return pageMessage(main, 'Host only', 'Only the host can order for someone else.', { href: `/o/${outing.publicId}`, label: 'My order' });
+    }
+    if (forId === me.participantId) return location.replace(`/o/${outing.publicId}`);
+  }
+  let menu;
+  let mine;
+  try {
+    [menu, mine] = await Promise.all([api(`${base}/menu`), api(orderUrl)]);
+  } catch (err) {
+    return pageMessage(main, 'Can’t open this order', err.message, { href: forId ? `/o/${outing.publicId}/host` : '/', label: forId ? 'Host dashboard' : 'Home' });
+  }
   state.menu = menu;
   adoptRound(mine);
+  if (!dirty()) state.message = hostChangeNotice(mine.order);
+  const person = mine.person;
 
   menuArea = h('div', { class: 'stack' });
   barEl = h('div', { class: 'bar', role: 'region', 'aria-label': 'Your order' });
   render(
     main,
+    forId ? h('p', {}, h('a', { class: 'back', href: `/o/${outing.publicId}/host` }, '← Host dashboard')) : null,
     h('p', { class: 'eyebrow' }, `Room ${outing.roomCode}${state.round && state.round.number > 1 ? ` · Round ${state.round.number}` : ''}`),
-    h('h1', {}, outing.name),
-    h('p', { class: 'muted' }, `${outing.restaurantName} · you’re ${me.displayName}`),
+    h('h1', {}, forId ? `Ordering for ${person.displayName}` : outing.name),
+    forId
+      ? h('p', { class: 'alert alert--warn' }, person.addedByHost
+          ? `${person.displayName} has no phone here. What you submit is their order.`
+          : `This changes ${person.displayName}’s submitted order. They’ll see that you changed it.`)
+      : h('p', { class: 'muted' }, `${outing.restaurantName} · you’re ${me.displayName}`),
     menuArea,
     h(
       'nav',
       { class: 'stack' },
-      h('a', { class: 'button button--block button--secondary', href: `/o/${outing.publicId}/mine` }, 'My order and rejoin link'),
+      forId ? null : h('a', { class: 'button button--block button--secondary', href: `/o/${outing.publicId}/table` }, 'See the table’s order'),
+      forId ? null : h('a', { class: 'button button--block button--secondary', href: `/o/${outing.publicId}/mine` }, 'My order and rejoin link'),
       me.isHost ? h('a', { class: 'button button--block button--secondary', href: `/o/${outing.publicId}/host` }, 'Host dashboard') : null,
     ),
     barEl,

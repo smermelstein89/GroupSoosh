@@ -18,7 +18,9 @@ const PAGES = {
   '/j/:roomCode': 'join.html',
   '/o/:publicId': 'order.html',
   '/o/:publicId/mine': 'mine.html',
+  '/o/:publicId/table': 'table.html',
   '/o/:publicId/host': 'host.html',
+  '/o/:publicId/host/order/:participantId': 'order.html',
   '/o/:publicId/host/share': 'share.html',
   '/o/:publicId/host/menu': 'menu.html',
 };
