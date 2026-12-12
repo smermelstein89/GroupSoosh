@@ -5,7 +5,7 @@
 // for someone else (M5): a person without a phone, or a change to anyone's
 // order. It talks to the host endpoints and keeps its own draft.
 
-import { h, render, api, ApiError, pathPart, pageMessage } from './lib.js';
+import { h, render, api, ApiError, pathPart, pageMessage, clock } from './lib.js';
 import { loadMembership } from './outing.js';
 import { loadDraft, saveDraft, clearDraft, fromOrder, sameOrder, totalQuantity } from './draft.js';
 
@@ -28,6 +28,7 @@ const state = {
   round: null, // { id, number, status }
   submitted: null, // the server's order, or null
   draft: new Map(), // itemId -> quantity
+  unsent: false, // locked with edits that were never submitted (still saved on this phone)
   category: 'all',
   query: '',
   busy: false,
@@ -39,6 +40,8 @@ let tabsEl;
 let countEl;
 let barEl;
 let menuArea;
+let eyebrowEl;
+let roomCode = '';
 
 const locked = () => state.round?.status !== 'open';
 const submittedMap = () => fromOrder(state.submitted);
@@ -126,16 +129,38 @@ function renderList() {
   }
 }
 
-// --- Bottom bar: count, status, Submit --------------------------------------------------
+// --- Locked (M6) ------------------------------------------------------------------------
 
-const clock = (iso) => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+/** What the lock means for this person: what stands, and what never went in. */
+function lockedText() {
+  const round = `Round ${state.round.number} is locked`;
+  if (forId) return 'Unlock it on the host dashboard to change this order.';
+  if (state.submitted) {
+    return state.unsent
+      ? `${round}. Your submitted order stands, but your later changes were not sent.`
+      : `${round}. Your submitted order stands.`;
+  }
+  return state.unsent
+    ? `${round}, and your order was never submitted. Ask the host to unlock it if you still want it.`
+    : `${round}. Look around the menu; you can order when the next round starts.`;
+}
+
+const lockedBanner = () =>
+  h('div', { class: 'alert locked', role: 'status' }, h('p', { class: 'locked__title' }, 'Locked'), h('p', {}, lockedText()));
+
+function renderEyebrow() {
+  const { round } = state;
+  eyebrowEl.textContent = [`Room ${roomCode}`, round && round.number > 1 ? `Round ${round.number}` : null].filter(Boolean).join(' · ');
+}
+
+// --- Bottom bar: count, status, Submit --------------------------------------------------
 
 function renderBar() {
   if (!barEl) return;
   const total = totalQuantity(state.draft);
   const changed = dirty();
   let status;
-  if (locked()) status = h('span', { class: 'bar__status bar__status--bad' }, 'Ordering is locked');
+  if (locked()) status = h('span', { class: 'bar__status bar__status--bad' }, state.submitted ? 'Locked · your order is in' : 'Locked · nothing submitted');
   else if (state.message) status = h('span', { class: `bar__status bar__status--${state.message.kind}` }, state.message.text);
   else if (!state.submitted) status = h('span', { class: 'bar__status' }, total ? 'Not submitted yet' : 'Tap + to add items');
   else if (changed) status = h('span', { class: 'bar__status bar__status--warn' }, 'Changes not submitted');
@@ -143,7 +168,7 @@ function renderBar() {
 
   // Before the first submit, an empty Submit is allowed: it tells the host "nothing for me".
   const canSubmit = !locked() && !state.busy && (changed || !state.submitted);
-  const label = state.busy ? 'Sending…' : state.submitted && !changed ? 'Submitted' : 'Submit';
+  const label = locked() ? 'Locked' : state.busy ? 'Sending…' : state.submitted && !changed ? 'Submitted' : 'Submit';
   render(
     barEl,
     h(
@@ -224,8 +249,8 @@ function renderMenu() {
   countEl = h('p', { class: 'muted small', 'aria-live': 'polite' });
   listEl = h('div', { class: 'stack' });
   return [
+    locked() ? lockedBanner() : null,
     h('div', { class: 'menu-bar' }, search, tabsEl),
-    locked() ? h('p', { class: 'alert alert--warn' }, 'The host has locked ordering. Your submitted order stands.') : null,
     countEl,
     listEl,
   ];
@@ -257,7 +282,11 @@ function show() {
 function adoptRound(mine) {
   state.round = mine.round;
   state.submitted = mine.order;
-  state.draft = (state.round && loadDraft(publicId, draftOwner(), state.round.id)) ?? fromOrder(mine.order);
+  const saved = state.round && loadDraft(publicId, draftOwner(), state.round.id);
+  // Locked: show what was submitted, since that's what the table gets. Unsent
+  // edits stay saved on this phone and come back if the host unlocks.
+  state.unsent = Boolean(locked() && saved && !sameOrder(saved, submittedMap()));
+  state.draft = locked() ? submittedMap() : (saved ?? submittedMap());
   // Items the host deleted can't be submitted; drop them from the draft.
   const onMenu = new Set(state.menu.categories.flatMap((c) => c.items.map((i) => i.id)));
   for (const id of state.draft.keys()) if (!onMenu.has(id)) state.draft.delete(id);
@@ -277,11 +306,20 @@ async function refreshAll({ force = false } = {}) {
   const menuChanged = force || menu.version !== state.menu?.version;
   const roundChanged = mine.round?.id !== state.round?.id || mine.round?.status !== state.round?.status;
   state.menu = menu;
-  if (roundChanged) adoptRound(mine);
+  if (roundChanged) {
+    const before = state.round;
+    adoptRound(mine);
+    state.message = null;
+    if (!locked() && before) {
+      const text = state.round.number > before.number ? `Round ${state.round.number} is open` : 'Ordering is open again';
+      state.message = { kind: 'ok', text };
+    }
+    renderEyebrow();
+  }
   else if ((mine.order?.revision ?? 0) !== (state.submitted?.revision ?? 0)) {
     // The submission changed somewhere else (the host, or this person on another
     // phone). A draft with no unsent edits follows it; unsent edits are kept.
-    const hadEdits = dirty();
+    const hadEdits = dirty() || state.unsent;
     state.submitted = mine.order;
     if (!hadEdits) {
       state.draft = fromOrder(mine.order);
@@ -303,6 +341,7 @@ async function start() {
   if (!data) return;
   const { outing, me } = data;
   state.me = me;
+  roomCode = outing.roomCode;
   if (forId) {
     if (!me.isHost) {
       return pageMessage(main, 'Host only', 'Only the host can order for someone else.', { href: `/o/${outing.publicId}`, label: 'My order' });
@@ -322,11 +361,13 @@ async function start() {
   const person = mine.person;
 
   menuArea = h('div', { class: 'stack' });
+  eyebrowEl = h('p', { class: 'eyebrow' });
+  renderEyebrow();
   barEl = h('div', { class: 'bar', role: 'region', 'aria-label': 'Your order' });
   render(
     main,
     forId ? h('p', {}, h('a', { class: 'back', href: `/o/${outing.publicId}/host` }, '← Host dashboard')) : null,
-    h('p', { class: 'eyebrow' }, `Room ${outing.roomCode}${state.round && state.round.number > 1 ? ` · Round ${state.round.number}` : ''}`),
+    eyebrowEl,
     h('h1', {}, forId ? `Ordering for ${person.displayName}` : outing.name),
     forId
       ? h('p', { class: 'alert alert--warn' }, person.addedByHost

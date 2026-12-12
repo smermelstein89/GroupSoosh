@@ -14,6 +14,7 @@ import {
   cleanId,
   cleanOrderItems,
   cleanRoundId,
+  cleanRoundNumber,
   ValidationError,
 } from '../validate.js';
 import {
@@ -279,7 +280,9 @@ export function outingRoutes({ outings, menus, orders, access, limiter, config, 
 
   api.get('/outings/:publicId/sheet', requireMember, (req, res) => {
     if (notModified(req, res)) return;
-    res.json({ ...orders.sheet(req.outing), meId: req.who.participant?.id ?? null, isHost: req.who.isHost });
+    // ?round=<number> shows an earlier round (M6); without it, the current one.
+    const roundNumber = cleanRoundNumber(req.query.round);
+    res.json({ ...orders.sheet(req.outing, { roundNumber }), meId: req.who.participant?.id ?? null, isHost: req.who.isHost });
   });
 
   // --- Host-only endpoints (every one goes through requireHost) --------------
@@ -348,6 +351,16 @@ export function outingRoutes({ outings, menus, orders, access, limiter, config, 
     const svg = await QRCode.toString(inviteUrl, { type: 'svg', margin: 2, errorCorrectionLevel: 'M' });
     res.type('image/svg+xml').set('Cache-Control', 'no-store').send(svg);
   });
+
+  // --- Lock, unlock, next round (M6) ------------------------------------------------
+  // The body names the round the host was looking at; see changeRound().
+
+  for (const [path, action] of [['lock', 'lockRound'], ['unlock', 'unlockRound'], ['next', 'nextRound']]) {
+    host.post(`/round/${path}`, (req, res) => {
+      const roundId = cleanId(req.body?.roundId, { field: 'roundId', label: 'Round' });
+      res.json({ round: orders[action](req.outing, roundId) });
+    });
+  }
 
   // --- People without a phone, and changing someone's order (M5) --------------------
 

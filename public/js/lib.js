@@ -130,6 +130,9 @@ export function pageMessage(main, title, text, link) {
   );
 }
 
+/** "8:14 PM", in the phone's own format. */
+export const clock = (iso) => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+
 export function timeAgo(iso) {
   const seconds = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 1000));
   if (seconds < 60) return 'just now';

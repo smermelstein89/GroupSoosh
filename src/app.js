@@ -21,6 +21,7 @@ const PAGES = {
   '/o/:publicId/table': 'table.html',
   '/o/:publicId/host': 'host.html',
   '/o/:publicId/host/order/:participantId': 'order.html',
+  '/o/:publicId/host/print': 'print.html',
   '/o/:publicId/host/share': 'share.html',
   '/o/:publicId/host/menu': 'menu.html',
 };

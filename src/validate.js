@@ -136,3 +136,10 @@ export function cleanRoundId(value) {
   if (!Number.isSafeInteger(value) || value < 1) throw new ValidationError('roundId', 'Round is not valid.');
   return value;
 }
+
+/** ?round=<number> on the sheet: null means the current round. */
+export function cleanRoundNumber(value) {
+  if (value == null) return null;
+  if (typeof value !== 'string' || !/^[1-9]\d{0,5}$/.test(value)) throw new ValidationError('round', 'Round is not valid.');
+  return Number(value);
+}

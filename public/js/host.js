@@ -3,9 +3,10 @@
 //   M5: the combined sheet (Totals / By person, hide zeros), polling every 4 s
 //       with ?since=<version> (304 when nothing changed), adding someone
 //       without a phone, and changing anyone's order.
+//   M6: lock and unlock the round, start the next one, look back, print.
 
-import { h, render, api, ApiError, pathPart, copyField, pageMessage, timeAgo, rememberOuting, errorBox } from './lib.js';
-import { createSheetView } from './sheet-view.js';
+import { h, render, api, ApiError, pathPart, copyField, pageMessage, timeAgo, rememberOuting, errorBox, clock } from './lib.js';
+import { createSheetView, createSheetSource } from './sheet-view.js';
 
 const main = document.getElementById('main');
 const publicId = pathPart('/o/');
@@ -15,7 +16,9 @@ const POLL_MS = 4_000; // plan, section 2: the host dashboard polls every 4 s
 // Rejoin links the host just made, kept on screen across refreshes: participant id -> url.
 const issuedLinks = new Map();
 let sheet = null; // the last sheet the server sent
+let source = null;
 let ui = null;
+let changingRound = false;
 
 async function rejoinLink(person) {
   const ok = person.addedByHost
@@ -33,6 +36,61 @@ async function rejoinLink(person) {
 
 const orderHref = (p) => (p.id === sheet.meId ? `/o/${publicId}` : `/o/${publicId}/host/order/${p.id}`);
 
+// --- The round: lock, unlock, next (M6) ----------------------------------------------
+
+const viewingCurrent = () => sheet.round.id === sheet.currentRound.id;
+
+async function changeRound(action, question) {
+  if (changingRound || (question && !confirm(question))) return;
+  changingRound = true;
+  drawRound();
+  try {
+    await api(`${base}/host/round/${action}`, { method: 'POST', body: { roundId: sheet.currentRound.id } });
+  } catch (err) {
+    alert(err.message);
+  }
+  changingRound = false;
+  source.followCurrent();
+  await poll();
+  drawRound();
+}
+
+function lockQuestion() {
+  const { number } = sheet.currentRound;
+  const waiting = viewingCurrent() ? sheet.people.filter((p) => p.status !== 'submitted').map((p) => p.displayName) : [];
+  return [
+    `Lock round ${number}? Nobody can change their order until you unlock it.`,
+    waiting.length ? `Not submitted yet: ${waiting.join(', ')}.` : null,
+  ].filter(Boolean).join('\n\n');
+}
+
+function drawRound() {
+  if (!sheet) return;
+  const { number, status, lockedAt } = sheet.currentRound;
+  const button = (label, onclick, kind = '') => h('button', { class: `button ${kind}`, type: 'button', disabled: changingRound, onclick }, label);
+  render(
+    ui.round,
+    status === 'open'
+      ? [
+          h('h2', {}, `Round ${number} is open`),
+          h('p', { class: 'muted' }, 'Lock it when you’re ready to order, so the sheet can’t change while you read it out.'),
+          button(`Lock round ${number}`, () => changeRound('lock', lockQuestion())),
+        ]
+      : [
+          h('h2', {}, `Round ${number} is locked`),
+          h('p', { class: 'muted' }, `Locked at ${clock(lockedAt)}. The sheet is final unless you unlock it.`),
+          h(
+            'div',
+            { class: 'row' },
+            button(`Start round ${number + 1}`, () => changeRound('next', `Start round ${number + 1}? Everyone starts with an empty order, and round ${number} can’t be unlocked after that.`)),
+            button('Unlock', () => changeRound('unlock'), 'button--secondary'),
+          ),
+        ],
+  );
+  ui.round.classList.toggle('card--warn', status === 'locked');
+  ui.print.href = `/o/${publicId}/host/print?round=${sheet.round.number}`;
+}
+
 function statusChip(p) {
   if (p.status !== 'submitted') return h('span', { class: 'chip chip--muted' }, p.addedByHost ? 'No order yet' : 'Joined');
   return h('span', { class: 'chip', title: `Submitted ${timeAgo(p.submittedAt)}` }, `✓ ${p.quantity} item${p.quantity === 1 ? '' : 's'}`);
@@ -45,7 +103,7 @@ function personRow(p) {
     p.status === 'submitted' ? `submitted ${timeAgo(p.submittedAt)}` : null,
     p.editedByHostAt && p.id !== sheet.meId && !p.addedByHost ? 'changed by you' : null,
   ].filter(Boolean);
-  const canEdit = sheet.round?.status === 'open';
+  const canEdit = viewingCurrent() && sheet.round.status === 'open';
   return h(
     'li',
     { class: 'list__item list__item--stack' },
@@ -81,7 +139,7 @@ function drawPeople() {
   ui.count.textContent =
     people.length === 1
       ? 'Only you so far. Share the room code to invite the table.'
-      : `${summary.submitted} of ${people.length} submitted`;
+      : `${summary.submitted} of ${people.length} submitted${sheet.rounds.length > 1 ? ` in round ${sheet.round.number}` : ''}`;
   ui.count.className = `status${summary.submitted === people.length ? ' status--ok' : ''}`;
   render(ui.people, people.map(personRow));
 }
@@ -104,7 +162,14 @@ function addPersonForm() {
           render(error);
           try {
             const res = await api(`${base}/host/participants`, { method: 'POST', body: { displayName: input.value } });
-            location.href = `/o/${publicId}/host/order/${res.id}`;
+            if (sheet?.currentRound.status === 'open') {
+              location.href = `/o/${publicId}/host/order/${res.id}`;
+              return;
+            }
+            // Locked: they're on the list, and can order next round.
+            input.value = '';
+            button.disabled = false;
+            await poll();
           } catch (err) {
             render(error, errorBox(err.message));
             button.disabled = false;
@@ -121,7 +186,10 @@ function addPersonForm() {
 function buildShell(outing) {
   document.title = `Host · ${outing.name} · GroupSoosh`;
   rememberOuting({ publicId: outing.publicId, name: outing.name, restaurantName: outing.restaurantName, role: 'host' });
+  source = createSheetSource(outing.publicId, { onPick: poll });
   ui = {
+    round: h('section', { class: 'card stack' }),
+    print: h('a', { class: 'button button--small button--secondary' }, 'Print'),
     count: h('p', { class: 'status', 'aria-live': 'polite' }),
     people: h('ul', { class: 'list' }),
     sheet: createSheetView(),
@@ -142,18 +210,20 @@ function buildShell(outing) {
     ),
     ui.offline,
     ui.count,
-    h('section', { class: 'stack' }, h('h2', {}, 'Order sheet'), ui.sheet.el),
+    ui.round,
+    h('section', { class: 'stack' }, h('div', { class: 'row row--between' }, h('h2', {}, 'Order sheet'), ui.print), source.el, ui.sheet.el),
     h('section', { class: 'stack' }, h('h2', {}, 'People'), ui.people, addPersonForm()),
   );
 }
 
 async function poll() {
   try {
-    const next = await api(`${base}/sheet${sheet ? `?since=${sheet.version}` : ''}`);
+    const next = await source.load();
     ui.offline.hidden = true;
     if (next) {
       sheet = next;
       ui.sheet.update(sheet);
+      drawRound();
     }
   } catch {
     ui.offline.hidden = false;

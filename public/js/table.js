@@ -2,28 +2,27 @@
 // read-only: submitted orders only, never drafts. Polls every 15 s with
 // ?since=<version>, so an idle poll is a 304 with no body.
 
-import { h, render, api } from './lib.js';
+import { h, render } from './lib.js';
 import { loadMembership } from './outing.js';
-import { createSheetView } from './sheet-view.js';
+import { createSheetView, createSheetSource } from './sheet-view.js';
 
 const main = document.getElementById('main');
 const publicId = location.pathname.split('/')[2] ?? '';
 const POLL_MS = 15_000;
 
-let sheet = null;
+let source;
 let view;
 let status;
 let offline;
 
 async function poll() {
   try {
-    const next = await api(`/api/outings/${encodeURIComponent(publicId)}/sheet${sheet ? `?since=${sheet.version}` : ''}`);
+    const sheet = await source.load();
     offline.hidden = true;
-    if (!next) return;
-    sheet = next;
+    if (!sheet) return;
     view.update(sheet);
     const { submitted, people } = sheet.summary;
-    status.textContent = `${submitted} of ${people} submitted`;
+    status.textContent = `${submitted} of ${people} submitted${sheet.round.status === 'locked' ? ' · locked' : ''}`;
   } catch {
     offline.hidden = false;
   }
@@ -35,6 +34,7 @@ async function start() {
   const { outing, me } = data;
   document.title = `Table · ${outing.name} · GroupSoosh`;
   view = createSheetView();
+  source = createSheetSource(outing.publicId, { onPick: poll });
   status = h('p', { class: 'status', 'aria-live': 'polite' });
   offline = h('p', { class: 'alert alert--warn', hidden: true }, 'Can’t reach the server. Showing the last numbers; retrying…');
   render(
@@ -43,6 +43,7 @@ async function start() {
     h('h1', {}, 'The table’s order'),
     h('p', { class: 'muted' }, 'What everyone has submitted so far. Drafts stay private until Submit.'),
     offline,
+    source.el,
     status,
     view.el,
     me.isHost ? h('a', { class: 'button button--block button--secondary', href: `/o/${outing.publicId}/host` }, 'Host dashboard') : null,

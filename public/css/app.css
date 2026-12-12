@@ -366,3 +366,40 @@ body.has-bar { padding-bottom: 6.5rem; }
 .sheet-row__person { white-space: nowrap; }
 .sheet-grid__cat > * { padding-top: 0.75rem; padding-bottom: 0.3rem; background: var(--bg); }
 .sheet-grid__cat .sheet-grid__item { background: var(--bg); font-size: 0.75rem; font-weight: 700; color: var(--muted); letter-spacing: 0.06em; text-transform: uppercase; }
+
+/* --- Locked banner and print sheet (M6) --------------------------------------------- */
+
+.locked { background: color-mix(in srgb, var(--bad) 10%, transparent); border: 1px solid color-mix(in srgb, var(--bad) 45%, transparent); }
+.locked__title { color: var(--bad); font-weight: 800; }
+
+.page--print { max-width: 56rem; }
+.print-area { overflow-x: auto; }
+.print-grid { border-collapse: collapse; width: 100%; font-size: 0.95rem; font-variant-numeric: tabular-nums; }
+.print-grid th, .print-grid td { padding: 0.3rem 0.4rem; border: 1px solid var(--border); text-align: center; }
+.print-grid th.print-grid__item { text-align: left; font-weight: 600; min-width: 9rem; }
+.print-grid .print-grid__portion { font-weight: 400; color: var(--muted); }
+.print-grid .print-grid__total { font-weight: 800; font-size: 1.1em; }
+.print-grid .print-grid__person { font-size: 0.8em; overflow-wrap: anywhere; }
+.print-grid .print-grid__cat th { text-align: left; font-size: 0.75em; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); background: var(--bg); }
+
+@page { margin: 12mm; }
+
+@media print {
+  /* Black on white, whatever theme the phone is in. */
+  :root { --bg: #fff; --surface: #fff; --text: #000; --muted: #333; --border: #999; color-scheme: light; }
+  body.has-bar { padding-bottom: 0; }
+  .no-print, .bar { display: none !important; }
+  .page--print { max-width: none; padding: 0; }
+  .page--print h1 { font-size: 15pt; margin: 0; }
+  .page--print > * + * { margin-top: 2mm; }
+  .page--print .muted { font-size: 9pt; }
+  .print-area { overflow: visible; }
+  .print-grid { font-size: 9pt; line-height: 1.2; }
+  .print-grid th, .print-grid td { padding: 0.8mm 1.5mm; }
+  .print-grid th.print-grid__item { min-width: 0; }
+  /* A longer sheet repeats its header, never splits a row, and totals once at the end. */
+  .print-grid thead { display: table-header-group; }
+  .print-grid tfoot { display: table-row-group; }
+  .print-grid tr { break-inside: avoid; }
+  .print-grid__cat { break-after: avoid; }
+}

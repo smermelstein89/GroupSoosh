@@ -53,7 +53,7 @@ test('done when: a submission is kept and comes back on a reload', async () => {
   assert.equal(res.data.order.revision, 1);
 
   const again = await myOrder(guest, publicId);
-  assert.deepEqual(again.round, { id: roundId, number: 1, status: 'open' });
+  assert.deepEqual(again.round, { id: roundId, number: 1, status: 'open', lockedAt: null });
   assert.deepEqual(simple(again.order), [[item.Salmon, 4], [item.Spider, 1]]);
   assert.match(again.order.submittedAt, /^\d{4}-\d\d-\d\dT/);
 });

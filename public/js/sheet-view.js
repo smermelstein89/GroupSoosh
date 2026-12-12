@@ -5,9 +5,60 @@
 //   By person  the full grid, item column pinned, people scrolling sideways.
 // Items nobody ordered are hidden unless "Show everything" is on.
 
-import { h, render } from './lib.js';
+import { h, render, api } from './lib.js';
 
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/**
+ * Loads the sheet for the host dashboard and the Table page: the current round
+ * (following along when a new one starts), or an earlier one picked with the
+ * round buttons (M6). load() gives null when nothing changed (a 304).
+ */
+export function createSheetSource(publicId, { onPick }) {
+  let number = null; // null: whatever round is current
+  let sheet = null;
+  let currentNumber = null;
+  const el = h('div', { class: 'tabs', role: 'toolbar', 'aria-label': 'Round', hidden: true });
+
+  function pick(round) {
+    number = round === currentNumber ? null : round;
+    sheet = null; // a different round: the version alone can't say "unchanged"
+    for (const b of el.children) b.setAttribute('aria-pressed', String(Number(b.dataset.round) === round));
+    onPick();
+  }
+
+  function drawPicker() {
+    el.hidden = sheet.rounds.length < 2;
+    render(
+      el,
+      sheet.rounds.map((r) =>
+        h('button', { class: 'tab', type: 'button', 'data-round': String(r.number), 'aria-pressed': String(r.id === sheet.round.id), onclick: () => pick(r.number) }, `Round ${r.number}`),
+      ),
+    );
+  }
+
+  return {
+    el,
+    /** Back to the current round, e.g. after the host starts a new one. */
+    followCurrent() {
+      number = null;
+      sheet = null;
+    },
+    async load() {
+      const asked = number;
+      const query = new URLSearchParams();
+      if (asked != null) query.set('round', asked);
+      if (sheet) query.set('since', sheet.version);
+      const next = await api(`/api/outings/${encodeURIComponent(publicId)}/sheet?${query}`);
+      // Another round was picked while this was on its way: its own load is coming.
+      if (!next || asked !== number) return null;
+      sheet = next;
+      currentNumber = sheet.currentRound.number;
+      drawPicker();
+      return sheet;
+    },
+  };
+}
 
 export function createSheetView({ emptyText = 'Nothing submitted yet. Orders show up here once people tap Submit.' } = {}) {
   const ui = { mode: 'totals', showAll: false, open: new Set() };
@@ -169,7 +220,7 @@ export function createSheetView({ emptyText = 'Nothing submitted yet. Orders sho
     render(
       bodyEl,
       wrap,
-      people.some((p) => p.status !== 'submitted') ? h('p', { class: 'muted small' }, '– means not submitted yet.') : null,
+      people.some((p) => p.status !== 'submitted') ? h('p', { class: 'muted small' }, '– means nothing submitted.') : null,
     );
     wrap.scrollLeft = scrollLeft;
   }
@@ -181,10 +232,10 @@ export function createSheetView({ emptyText = 'Nothing submitted yet. Orders sho
     for (const b of modes.children) b.setAttribute('aria-selected', String(b.dataset.mode === ui.mode));
     const { quantity, orderedItems } = data.summary;
     summaryEl.textContent = quantity
-      ? `${plural(quantity, 'order')} of ${plural(orderedItems, 'item')}${data.round && data.round.number > 1 ? ` · round ${data.round.number}` : ''}`
+      ? `${plural(quantity, 'order')} of ${plural(orderedItems, 'item')}${data.rounds.length > 1 ? ` · round ${data.round.number}` : ''}`
       : '';
     if (!quantity && !ui.showAll) {
-      render(bodyEl, h('p', { class: 'muted' }, emptyText));
+      render(bodyEl, h('p', { class: 'muted' }, data.round.status === 'open' ? emptyText : 'Nobody ordered anything in this round.'));
       return;
     }
     if (ui.mode === 'totals') drawTotals();
